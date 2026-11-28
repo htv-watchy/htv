@@ -43,10 +43,10 @@ services:
 
   # Solves captcha / Cloudflare challenges for pages htv scrapes (FlareSolverr-compatible API on :8191).
   # Only reachable from other containers in this project; no port is published.
-  # Pinned Byparr release; CI publishes it as ghcr.io/mfan88/htv-byparr, and `docker compose up --build`
+  # Pinned Byparr release; CI publishes it as ghcr.io/htv-watchy/htv-byparr, and `docker compose up --build`
   # builds the same release from upstream's Dockerfile (keep the tag in step with .github/workflows/docker.yml).
   byparr:
-    image: ghcr.io/mfan88/htv-byparr:v3.1.1
+    image: ghcr.io/htv-watchy/htv-byparr:v3.1.1
     build:
       context: https://github.com/ThePhaseless/Byparr.git#v3.1.1
       args:

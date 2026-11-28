@@ -13,7 +13,7 @@ A headless server that scrapes the NHL schedule on onhockey.tv and serves every 
 On an always-on machine at home with Docker (stream hosts often block data-centre IPs):
 
 ```sh
-git clone https://github.com/mfan88/htv.git && cd htv
+git clone https://github.com/htv-watchy/htv.git && cd htv
 echo "HTV_TOKEN=$(openssl rand -hex 32)" > .env
 docker compose up -d --build
 docker compose logs -f          # `ok` / `fail` per link, `live ok …` per tune-in
@@ -21,12 +21,12 @@ docker compose logs -f          # `ok` / `fail` per link, `live ok …` per tune
 
 ### From the published image (no clone, no build)
 
-`ghcr.io/mfan88/htv:latest` is built by GitHub Actions on every push to `main` (amd64 and arm64). Save this as `docker-compose.yml` in an empty folder and run `docker compose up -d`. There is no `.env`: every setting is written out below, so edit the values in the file. Change `CHANGE_ME` to a long random string in **both** places (htv's `HTV_TOKEN` and the MediaMTX `source:` line; they must match). Needs Docker Compose 2.23.1 or newer.
+`ghcr.io/htv-watchy/htv:latest` is built by GitHub Actions on every push to `main` (amd64 and arm64). Save this as `docker-compose.yml` in an empty folder and run `docker compose up -d`. There is no `.env`: every setting is written out below, so edit the values in the file. Change `CHANGE_ME` to a long random string in **both** places (htv's `HTV_TOKEN` and the MediaMTX `source:` line; they must match). Needs Docker Compose 2.23.1 or newer.
 
 ```yaml
 services:
   htv:
-    image: ghcr.io/mfan88/htv:latest
+    image: ghcr.io/htv-watchy/htv:latest
     container_name: htv-server
     restart: unless-stopped
     depends_on:
@@ -71,7 +71,7 @@ services:
     shm_size: 512m                         # Chromium needs more than Docker's 64 MB default
 
   byparr:
-    image: ghcr.io/mfan88/htv-byparr:v3.1.1   # built by the same workflow from the pinned upstream release
+    image: ghcr.io/htv-watchy/htv-byparr:v3.1.1   # built by the same workflow from the pinned upstream release
     container_name: htv-byparr
     restart: unless-stopped
     shm_size: 512m
