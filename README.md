@@ -10,139 +10,112 @@ A headless server that scrapes the NHL schedule on onhockey.tv and serves every 
 
 ## Run it
 
-On an always-on machine at home with Docker (stream hosts often block data-centre IPs):
+On an always-on machine at home with Docker (stream hosts often block data-centre IPs). One image runs htv
+and its MediaMTX re-streamer; every setting has a built-in default, so the compose file stays short.
 
 ```sh
 git clone https://github.com/htv-watchy/htv.git && cd htv
-echo "HTV_TOKEN=$(openssl rand -hex 32)" > .env
-docker compose up -d --build
+cp .env.example .env && sed -i "s/^HTV_TOKEN=.*/HTV_TOKEN=$(openssl rand -hex 32)/" .env   # then review .env
+docker compose up -d            # or --build to build this checkout
 docker compose logs -f          # `ok` / `fail` per link, `live ok …` per tune-in
 ```
 
-### From the published image (no clone, no build)
+`.env` holds only what differs per machine: the token, the image, the host address and ports, public
+hostnames (`HTV_EDGE_PUBLIC`, WebRTC hosts and STUN servers) and an optional Byparr address. `.env.example`
+documents each one, plus how the Watchy clients and the reverse proxy are wired to htv.
 
-`ghcr.io/htv-watchy/htv:latest` is built by GitHub Actions on every push to `main` (amd64 and arm64). Save this as `docker-compose.yml` in an empty folder and run `docker compose up -d`. There is no `.env`: every setting is written out below, so edit the values in the file. Change `CHANGE_ME` to a long random string in **both** places (htv's `HTV_TOKEN` and the MediaMTX `source:` line; they must match). Needs Docker Compose 2.23.1 or newer.
+What an image can't set stays in `docker-compose.yml`: published ports, the data volume, `shm_size: 512m`
+(Chromium needs more than Docker's 64 MB), CPU and memory limits, restart policy, logging. The image has its
+own `HEALTHCHECK` (htv's `/health` plus both MediaMTX listeners), so compose needs none.
 
-```yaml
-services:
-  htv:
-    image: ghcr.io/htv-watchy/htv:latest
-    container_name: htv-server
-    restart: unless-stopped
-    depends_on:
-      - byparr
-    ports:
-      - "8787:8787"
-    environment:
-      HTV_TOKEN: CHANGE_ME                 # required; clients send it as ?token= or a Bearer header
-      HTV_PORT: 8787
-      HTV_DATA: /data
-      HTV_CONCURRENCY: 2                   # link checks at once
-      HTV_REFRESH_MIN: 5                   # minutes between schedule scrapes
-      # HTV_TEAM: EDM                     # optional: serve just this team (NHL abbreviation); default is every NHL game
-      HTV_LEAD_MIN: 30                     # warm window opens this long before puck drop
-      HTV_POST_GAME_MIN: 30                # stays warm and listed this long after the game ends
-      HTV_GAME_MIN: 210                    # assumed game length (the NHL scoreboard's "final" ends it earlier)
-      HTV_DEMAND_MIN: 20                   # a channel someone tuned stays warm this long
-      HTV_WARM_LINKS: 3                    # mirrors per channel kept checked while warm (0 = all)
-      HTV_IDLE_REFRESH_MIN: 30             # schedule scrape interval when no game is within 3 h
-      HTV_PLAYLIST_TIMEOUT_SEC: 6          # slower than this counts as a dead mirror
-      HTV_SEGMENT_TIMEOUT_SEC: 12
-      HTV_STALL_SEC: 12                    # a playlist frozen this long counts as dead
-      HTV_FAIL_BACKOFF_AFTER: 3            # failed checks in a row before a link is skipped for 10, 30, then 60 min
-      HTV_FAIL_BACKOFF_MAX_MIN: 60         # longest skip
-      HTV_BROWSER_PAGES: 3                 # open pages fetching for stream hosts that refuse plain requests
-      HTV_BROWSER_PAGE_IDLE_SEC: 60        # close such a page after this long without requests
-      HTV_CHROMIUM_NICE: 15                # link-check browser CPU priority (0 = off)
-      HTV_DISABLE_GPU: "1"
-      HTV_BLOCK_HEAVY: "1"                 # link checks skip images/fonts/video
-      HTV_LOGOS: /logos                    # thumbnail folder (optional, see the volume below)
-      HTV_EDGE_PUBLIC: ""                  # public setup: "<source hostname>=<MediaMTX HLS URL>"
-      HTV_CONDENSE: 1                      # playlists list one home / away / French channel per game (0 = every broadcaster; ?all=1 per request)
-      HTV_BYPARR_URL: http://byparr:8191   # captcha solver, used as a fallback (remove this line and the byparr service to disable)
-      # HTV_BYPARR_TOKEN: ""               # only if your Byparr sits behind a token (sent as X-Byparr-Token)
-      HTV_BYPARR_CONCURRENCY: 2            # solves at once; use 1 on a small machine (Raspberry Pi)
-      HTV_BYPARR_COOLDOWN_MIN: 30          # a link Byparr already tried is left alone this long
-    volumes:
-      - ./htv-data:/data
-      # - ./logos:/logos:ro                # optional AWAY_vs_HOME.png thumbnails
-    cpus: 4                                # CPU cap; raise or lower to taste
-    cpu_shares: 256
-    shm_size: 512m                         # Chromium needs more than Docker's 64 MB default
-
-  byparr:
-    image: ghcr.io/htv-watchy/htv-byparr:v3.1.1   # built by the same workflow from the pinned upstream release
-    container_name: htv-byparr
-    restart: unless-stopped
-    shm_size: 512m
-
-  # The one place IPTV apps (TiviMate, VLC) pull from: one pull per channel, shared by all viewers.
-  # Playlist for it: http://<host>:8787/api/m3u-edge?token=<HTV_TOKEN>
-  mediamtx:
-    image: bluenviron/mediamtx:1.15.0      # pinned: newer releases require a session cookie IPTV apps may not send
-    container_name: htv-mediamtx
-    restart: unless-stopped
-    depends_on:
-      - htv
-    ports:
-      - "8888:8888"                        # HLS: http://<host>:8888/ch_<id>/index.m3u8
-      - "8889:8889"                        # WebRTC page / signalling
-      - "8189:8189/udp"                    # WebRTC media
-    configs:
-      - source: mediamtx
-        target: /mediamtx.yml
-
-configs:
-  mediamtx:
-    content: |
-      logLevel: info
-      readTimeout: 30s
-      rtsp: no
-      rtmp: no
-      srt: no
-      api: no
-      metrics: no
-      pprof: no
-      playback: no
-      hls: yes
-      hlsAddress: :8888
-      hlsAlwaysRemux: no
-      hlsAllowOrigin: '*'
-      webrtc: yes
-      webrtcAddress: :8889
-      webrtcAllowOrigin: '*'
-      webrtcLocalUDPAddress: :8189
-      webrtcAdditionalHosts: []            # public hostname of the WebRTC page, if exposed: [rtc.example.com]
-      paths:
-        "~^ch_([0-9a-f]+)$$":
-          source: http://htv:8787/live/$$G1.m3u8?token=CHANGE_ME
-          sourceOnDemand: yes
-          sourceOnDemandStartTimeout: 30s
-          sourceOnDemandCloseAfter: 60s
-```
-
-(`$$` is how compose writes a literal `$`; leave it.)
-
-#### Adapting this file (for people and agents)
-
-Edit only the values below; leave the structure alone. After editing run `docker compose config -q` to validate, then `docker compose up -d`.
-
-- **Token:** replace `CHANGE_ME` in both places (htv's `HTV_TOKEN` and the MediaMTX `source:` line).
-- **Public hostnames:** none are baked in. The server never needs to know its own public name except for the MediaMTX playlist: set `HTV_EDGE_PUBLIC` to `"<hostname clients use for /api/m3u-edge>=<public MediaMTX HLS URL>"` (e.g. `"htv.example.com=https://hls.example.com"`), or leave it empty to use `http://<host>:8888`. Put your own reverse proxy in front of port 8787 (`flush_interval -1` so streams aren't buffered) and, for the edge playlist, of 8888. Point each public hostname's DNS at the machine (DNS-only if it is behind Cloudflare, so video doesn't pass through the proxy). Byparr needs no public name and publishes no port.
-- **Byparr:** keep the bundled `byparr` service (default), or use an existing instance by deleting the `byparr` service and `depends_on`, and setting `HTV_BYPARR_URL` (and `HTV_BYPARR_TOKEN` if it needs one) to its address. Alternatively put `{"url": "...", "token": "..."}` in `./htv-data/byparr.json`; the environment variable wins over the file. Remove the variable and the file to run without Byparr (captcha pages are then not retried).
-- **Small or ARM machines (Raspberry Pi):** the images are multi-arch. Byparr runs a full browser, so set `HTV_BYPARR_CONCURRENCY: 1`, lower `HTV_CONCURRENCY` and `HTV_BROWSER_PAGES`, and lower `cpus`/`shm_size` only if Docker rejects them.
-- **Channel lists:** `/api/m3u`, `/api/m3u-edge` and `/api/xmltv` are condensed by default (one home, away and French channel per game, English first). Channel ids change when the list shape changes, so after switching `HTV_CONDENSE` refresh the tuner and guide in Jellyfin or your IPTV app.
-- **Scope:** set `HTV_TEAM` to serve one team; `HTV_LOGOS` and the `./logos` volume are optional.
-
-Without Docker: `npm install && npx playwright-core install chromium && node src/server.js`.
-
-Settings are environment variables (see `docker-compose.yml`): `HTV_TOKEN` (required in compose), `HTV_CONCURRENCY` (links checked at once, default 2), `HTV_REFRESH_MIN` (default 5), `HTV_PORT` (default 8787), SportSurge mirrors (optional): create `<data>/byparr.json` (`./htv-data/byparr.json` in the compose above) with `{"url": "https://your-byparr", "token": "..."}`, or set `HTV_BYPARR_URL` / `HTV_BYPARR_TOKEN`. The site sits behind a Cloudflare challenge, so pages are fetched through your Byparr instance, and only from `HTV_SPORTSURGE_LEAD_MIN` (60) before a game starts, `HTV_DATA` (caches, default `./htv-data`), `HTV_LOGOS` (thumbnail folder, default `<data>/logos`). Failover tuning (all optional): `HTV_PLAYLIST_TIMEOUT_SEC` (6), `HTV_SEGMENT_TIMEOUT_SEC` (12), `HTV_STALL_SEC` (12): how long a mirror may be slow or frozen before a channel switches to another one. Failing links: `HTV_FAIL_BACKOFF_AFTER` (3; after this many failed checks in a row a link is skipped for 10, then 30, then 60 minutes, any success resets it), `HTV_FAIL_BACKOFF_MAX_MIN` (60; longest skip) and `HTV_FAIL_DEMAND_RETRY_SEC` (120; a backed-off link someone is watching is still retried this often). Stream hosts that refuse plain requests but play in the browser are learned automatically and kept in `<data>/browser-hosts.json` (delete the file to relearn). Their playlists (and segments, if those are refused too) are fetched inside a few open browser pages: `HTV_BROWSER_PAGES` (3; most pages kept open, least recently used closed first) and `HTV_BROWSER_PAGE_IDLE_SEC` (60; a page with no request that long is closed). These pages are stubs without a player, so they cost little. Condensed guide: onhockey lists a game under many broadcasters and languages, so `/api/m3u`, `/api/m3u-edge` and `/api/xmltv` show one channel per game and role (home feed, away feed, French). A role merges its English broadcasters' mirrors, ordered by a stability score from the link checks (recent success rate, mid-stream downs and stalls count as failures), so the channel fails over across broadcasters. A role with no English feed falls back to any language so both sides stay covered; TSN / NHL Network style national feeds appear only when a game has no home or no away feed. `?all=1` on a list URL, or `HTV_CONDENSE=0`, brings back the full per-broadcaster list. Captcha pages: the compose file runs a pinned [Byparr](https://github.com/ThePhaseless/Byparr) container (image `ghcr.io/<owner>/htv-byparr`, built by the same GitHub workflow) and sets `HTV_BYPARR_URL`. Any schedule or NHL API fetch that fails or meets a captcha/Cloudflare page is retried through it, and so is a link whose embed page yielded no playlist (it looks for an `.m3u8` in the solved page and reuses the solver's cookies and User-Agent). Settings: `HTV_BYPARR_TIMEOUT_SEC` (60), `HTV_BYPARR_CONCURRENCY` (2), `HTV_BYPARR_COOLDOWN_MIN` (30; a link Byparr already tried is skipped this long). The address can also come from `<data>/byparr.json` (`url`, `token`, sent as `X-Byparr-Token`) or `HTV_BYPARR_TOKEN`, like SportSurge's. Leave it unset to disable. Load tuning: `HTV_CHROMIUM_NICE` (15; link-check browser runs at low CPU priority so it cannot starve the stream proxy, 0 = off) and `HTV_DEMAND_SCOPE` (default: only the tuned channel's mirrors are kept warm; `game` keeps every feed of the tuned game warm, so switching feed is instant but uses far more CPU).
+Without Docker: `npm install && npx playwright-core install chromium && node src/server.js` (MediaMTX is then
+yours to run; see MEDIAMTX.md).
 
 To publish it, put a reverse proxy in front (Caddy: `reverse_proxy 127.0.0.1:8787 { flush_interval -1 }` so streams aren't buffered).
 
+## Settings
+
+Every setting is an environment variable with a default baked into the image (`Dockerfile`). Override any of
+them in compose (`environment:` → `- HTV_TEAM=EDM`), in `.env` for the pass-through ones listed in
+`docker-compose.yml`, or with `docker run -e`. A value set to empty (`HTV_TEAM=`) counts as unset and the
+code's own fallback applies. `HTV_TOKEN` has no default and is required; secrets never go in the image.
+
+### htv
+
+| Variable | Default | What it does |
+|---|---|---|
+| `HTV_TOKEN` | *(none, required)* | Clients send it as `?token=` or `Authorization: Bearer` |
+| `HTV_PORT` | `8787` | Port htv listens on inside the container |
+| `HTV_HOST` | `0.0.0.0` | Address htv listens on |
+| `HTV_DATA` | `/data` | Caches: schedule, ad-block filters, link scores, `browser-hosts.json`, optional `byparr.json` |
+| `HTV_LOGOS` | `<data>/logos` | Folder of `AWAY_vs_HOME.png` thumbnails |
+| `HTV_TEAM` | *(empty: every team)* | Serve only this NHL team (tricode, e.g. `EDM`) |
+| `HTV_CONCURRENCY` | `2` | Links checked at once |
+| `HTV_REFRESH_MIN` | `5` | Minutes between schedule scrapes |
+| `HTV_IDLE_REFRESH_MIN` | `30` | Scrape interval when no game is within 3 h |
+| `HTV_LEAD_MIN` | `30` | Warm window opens this long before puck drop |
+| `HTV_POST_GAME_MIN` | `30` | Game stays warm and listed this long after it ends |
+| `HTV_GAME_MIN` | `210` | Assumed game length (the NHL's "final" ends it earlier) |
+| `HTV_DEMAND_MIN` | `20` | A tuned channel stays warm this long |
+| `HTV_DEMAND_SCOPE` | *(empty)* | `game`: keep every feed of a tuned game warm (instant switching, much more CPU) |
+| `HTV_WARM_LINKS` | `3` | Mirrors per channel kept checked while warm (`0` = all) |
+| `HTV_PLAYLIST_TIMEOUT_SEC` | `3` | A slower playlist fetch counts as a dead mirror |
+| `HTV_SEGMENT_TIMEOUT_SEC` | `6` | Same for a segment |
+| `HTV_STALL_SEC` | `8` | A playlist frozen this long (or 2.5 × target duration) counts as dead |
+| `HTV_FAIL_BACKOFF_AFTER` | `3` | Failed checks in a row before a link is skipped for 10, 30, then up to the max |
+| `HTV_FAIL_BACKOFF_MAX_MIN` | `30` | Longest skip |
+| `HTV_FAIL_DEMAND_RETRY_SEC` | `120` | A backed-off link someone is watching is still retried this often |
+| `HTV_BROWSER_PAGES` | `2` | Open browser pages for stream hosts that refuse plain requests |
+| `HTV_BROWSER_PAGE_IDLE_SEC` | `45` | Such a page closes after this long without requests |
+| `HTV_CHROMIUM_NICE` | `15` | Link-check browser CPU priority, so it can't starve the stream proxy (`0` = off) |
+| `HTV_DISABLE_GPU` | `1` | Start Chromium with `--disable-gpu` (no GPU in the container) |
+| `HTV_BLOCK_HEAVY` | `1` | Link checks skip images, fonts and video |
+| `HTV_LOG_PAGES` | *(empty)* | `1` logs every page a link check opens |
+| `HTV_CONDENSE` | `broadcaster` | Channel list shape: `broadcaster` = one channel per game and English/French broadcaster, mirrors merged; `1` = one home, away and French channel per game; `0` = every raw feed. `?all=1` on a list URL gives the raw list. Ids change with the shape, so refresh Jellyfin / IPTV apps after switching |
+| `HTV_MIN_SCORE` | `0.35` | `broadcaster` mode: mirrors scoring below this (0..1) are hidden; a side left with nothing keeps its best broadcaster and re-pings it |
+| `HTV_EDGE_PUBLIC` | *(empty)* | `"<hostname>=<public MediaMTX URL>"`, comma-separated: what `/api/m3u-edge` hands a client that reached htv on that name |
+| `HTV_EDGE_PORT` | `8888` | Port in LAN edge-playlist URLs (`http://<host>:<port>/ch_<id>/…`); compose sets it to `HTV_HLS_HOST_PORT` |
+| `HTV_LIVE_SHARE_MS` | `1500` | Concurrent `/live` polls of one channel within this window share one upstream fetch |
+| `HTV_BYPARR_URL` | `http://192.168.2.152:8193` | Byparr / FlareSolverr-style captcha solver, used as a fallback for schedule, NHL API and link pages and for SportSurge. Set empty to use `<data>/byparr.json` or run without |
+| `HTV_BYPARR_TOKEN` | *(empty)* | Sent as `X-Byparr-Token` |
+| `HTV_BYPARR_TIMEOUT_SEC` | `60` | Per solve |
+| `HTV_BYPARR_CONCURRENCY` | `1` | Solves at once |
+| `HTV_BYPARR_COOLDOWN_MIN` | `120` | A link Byparr already tried is left alone this long |
+| `HTV_SPORTSURGE_LEAD_MIN` | `60` | SportSurge pages are fetched only this long before a game |
+| `HTV_SPORTSURGE_REFRESH_MIN` | `30` | SportSurge cache refresh |
+
+### Bundled MediaMTX (1.15.0, pinned)
+
+`docker/start.sh` writes two MediaMTX configs at start, from the variables below plus `HTV_TOKEN` (so the token
+is never in the image), and runs both next to htv. If htv or either MediaMTX process exits, the others are
+stopped and the container exits non-zero, so `restart: unless-stopped` brings the whole set back.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `HTV_MEDIAMTX` | `1` | `0` runs htv alone (bring your own MediaMTX) |
+| `HTV_MTX_HLS_PORT` | `8888` | MPEG-TS HLS listener (single audio track): `/ch_<id>/index.m3u8` |
+| `HTV_MTX_FMP4_PORT` | `8898` | fMP4 HLS listener (multi-audio sources); `0` = don't run it |
+| `HTV_MTX_LOG_LEVEL` | `info` | |
+| `HTV_MTX_READ_TIMEOUT` | `30s` | htv can take a while to find a mirror on a cold channel |
+| `HTV_MTX_SEGMENT_DURATION` | `2s` | `hlsSegmentDuration` |
+| `HTV_MTX_SEGMENT_COUNT` | `4` | `hlsSegmentCount` |
+| `HTV_MTX_ALLOW_ORIGIN` | `*` | `hlsAllowOrigin` / `webrtcAllowOrigin` |
+| `HTV_MTX_ON_DEMAND_START_TIMEOUT` | `30s` | How long the first viewer waits for htv |
+| `HTV_MTX_ON_DEMAND_CLOSE_AFTER` | `60s` | Pull stops this long after the last viewer leaves |
+| `HTV_MTX_WEBRTC` | `0` | `1` enables WebRTC on the MPEG-TS server (publish 8889 and 8189/udp too) |
+| `HTV_MTX_WEBRTC_PORT` | `8889` | WebRTC page / signalling |
+| `HTV_MTX_WEBRTC_UDP_PORT` | `8189` | WebRTC media (UDP) |
+| `HTV_MTX_WEBRTC_ADDITIONAL_HOSTS` | *(empty)* | Public hostnames/IPs advertised to WebRTC clients, comma-separated |
+| `HTV_MTX_WEBRTC_STUN` | *(empty)* | STUN/TURN server URLs, comma-separated |
+| `HTV_MTX_CONFIG`, `HTV_MTX_FMP4_CONFIG` | *(empty)* | Path of a mounted `mediamtx.yml` to use instead of the generated one (its `source:` must carry the token itself) |
+| `MTX_<KEY>` | | MediaMTX's own overrides (e.g. `MTX_HLSSEGMENTCOUNT=6`), applied on top of either config, to both servers |
+
+Both servers pull each channel on demand from `http://127.0.0.1:<HTV_PORT>/live/<id>.m3u8?token=<HTV_TOKEN>`.
+Setup, testing and troubleshooting: [MEDIAMTX.md](MEDIAMTX.md).
+
 ## TiviMate, VLC and browsers (MediaMTX)
 
-A MediaMTX container in the same compose project serves every channel as HLS from one shared pull. Playlist for IPTV apps: `http://<server>:8787/api/m3u-edge?token=<HTV_TOKEN>`. Setup, testing and troubleshooting: [MEDIAMTX.md](MEDIAMTX.md).
+The bundled MediaMTX serves every channel as HLS from one shared pull. Playlist for IPTV apps: `http://<server>:8787/api/m3u-edge?token=<HTV_TOKEN>`. Setup, testing and troubleshooting: [MEDIAMTX.md](MEDIAMTX.md).
 
 ## Jellyfin Live TV
 
@@ -165,6 +138,7 @@ Put `AWAY_vs_HOME.png` files (NHL tricodes, e.g. `CHI_vs_BUF.png`, 16:9) in the 
 | `GET /health` | `{ ok, version }`, no token |
 | `GET /api/streams` | the scraped schedule plus `checks: { link: { status, at } }` |
 | `GET /api/summary` | flat numbers for dashboards (e.g. a Homepage customapi widget) |
+| `GET /api/channels` | per-channel health for the website (status, playable, mirrors, alternates); no mirror URLs |
 | `GET /api/m3u`, `/api/xmltv` | the Jellyfin tuner and guide: per game a home, an away and (if any) a French channel, English first (`?all=1` lists every broadcaster) |
 | `GET /live/<channel>.m3u8` | a channel's playlist, always from a working mirror |
 | `GET /s/…` | the stream proxy; URLs are signed, so players fetch them without the token |

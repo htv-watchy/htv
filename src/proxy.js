@@ -92,6 +92,31 @@ function tsStart(buf) {
   return -1;
 }
 
+// Some mirrors hide the TS inside a valid PNG: base64 text, zlib-compressed, split over iTXt chunks
+// ("payload-0001"...). Returns the decoded TS bytes, or null if `buf` is not that format.
+function pngPayload(buf) {
+  if (buf.length < 64 || buf.readUInt32BE(0) !== 0x89504e47) return null;
+  const parts = [];
+  for (let o = 8; o + 12 <= buf.length;) {
+    const len = buf.readUInt32BE(o), type = buf.toString("latin1", o + 4, o + 8);
+    if (o + 12 + len > buf.length) break;
+    if (type === "iTXt") {
+      const d = buf.subarray(o + 8, o + 8 + len);
+      const k = d.indexOf(0);
+      if (k > 0 && d.toString("latin1", 0, k).startsWith("payload")) {
+        let r = k + 3; // flag + method
+        r = d.indexOf(0, r) + 1; // language tag
+        r = d.indexOf(0, r) + 1; // translated keyword
+        try { parts.push(d[k + 1] ? require("zlib").inflateSync(d.subarray(r)) : d.subarray(r)); } catch { return null; }
+      }
+    } else if (type === "IEND") break;
+    o += 12 + len;
+  }
+  if (!parts.length) return null;
+  const ts = Buffer.from(Buffer.concat(parts).toString("latin1"), "base64");
+  return tsStart(ts) === 0 ? ts : null;
+}
+
 // The response for one proxied request of stream context `id`. Playlists are rewritten
 // so that every URL in them goes through `wrap`.
 // `timeout` (ms) caps the upstream wait: a live player needs a fast "dead" answer more than a slow success.
@@ -129,8 +154,8 @@ async function respond(fetcher, id, target, range, wrap, timeout = 15000) {
   // blockers. Browsers' players cope; ffmpeg doesn't, so cut the prefix off.
   if (res.ok() && (!range || /^bytes=0-$/.test(range)) && /^image\//i.test(contentType)) {
     const at = tsStart(body);
-    if (at >= 0) {
-      const ts = body.subarray(at);
+    const ts = at >= 0 ? body.subarray(at) : pngPayload(body);
+    if (ts) {
       return new Response(ts, { status: 200, headers: { ...CORS, "Content-Type": "video/mp2t", "Content-Length": String(ts.length) } });
     }
   }

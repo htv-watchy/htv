@@ -118,13 +118,23 @@ async function schedule() {
   for (const g of games) if (isDemanded(g, now)) g.links.forEach(l => watched.add(l));
   // Only the channels people see are kept warm (their mirrors are ordered by stability); a hidden
   // broadcaster is checked once someone tunes it.
+  // Per-broadcaster mode: mirrors dropped under HTV_MIN_SCORE stay tracked (normal recheck and backoff) so they can
+  // come back; a `rescue` channel (no other broadcaster left for the home or away side) has every mirror re-pinged
+  // now, past the failure backoff.
+  const track = new Set();
   for (const g of shown) {
-    if (!g.links.some(l => hot.has(l)) && !isDemanded(g, now)) continue;
+    const live = g.links.some(l => hot.has(l)) || (g.dropped || []).some(l => hot.has(l)) || isDemanded(g, now);
+    if (!live) continue;
+    (g.dropped || []).forEach(l => track.add(l));
+    if (g.rescue) { g.links.forEach(l => { warm.add(l); watched.add(l); }); continue; }
     (WARM_LINKS > 0 ? g.links.slice(0, WARM_LINKS) : g.links).forEach(l => warm.add(l));
   }
+  const rescued = shown.filter(g => g.rescue && g.links.some(l => warm.has(l)));
+  if (rescued.length) log(`re-pinging ${rescued.map(g => `${g.name} · ${g.channel}`).join(", ")}: no home/away stream above HTV_MIN_SCORE`);
+  for (const l of warm) track.delete(l);
   if (warm.size !== lastHot) log(`mode: ${warm.size ? `warm, keeping ${warm.size} links hot` : "idle"}`);
   lastHot = warm.size;
-  checker.check([...warm], { hot: warm, demand: watched });
+  checker.check([...warm, ...track], { hot: warm, demand: watched });
   dropFinished(games, labels, now);
 }
 
@@ -298,6 +308,58 @@ async function liveList(req, res, format, edge = false) {
   res.end(livetv.xmltv(list, labels, state.data || {}, l => logoUrl(req, l), now, winOpts()));
 }
 
+// Per-channel health for the website (Caddy serves it as /<SECRET>/channels.json). Same channels and ids as
+// the edge playlist, plus the ones it hides because every mirror failed (status "down"). Mirror URLs are
+// left out on purpose. status: "ok" (a mirror works), "unstable" (works but its success rate is under 50%),
+// "unchecked" (nothing checked yet; playable, may take ~30 s to start), "down" (every mirror failed).
+async function channelsJson(req) {
+  const statuses = checker.statuses();
+  const list = channelList(statuses);
+  const labels = await nhlLabels();
+  const now = Date.now();
+  const shown = livetv.listed(list, labels, state.data || {}, { ...winOpts(), now });
+  const checks = checker.snapshot();
+  const channels = shown.map(g => {
+    const st = g.links.map(l => statuses[l]);
+    const ok = st.filter(s => s === "ok").length, failed = st.filter(s => s === "fail").length;
+    const best = g.links.length ? Math.max(...g.links.map(checker.score)) : 0;
+    const lastCheck = Math.max(0, ...g.links.map(l => checks[l]?.at || 0)) || null;
+    const status = !g.links.length || failed === g.links.length ? "down" : ok ? (best < 0.5 ? "unstable" : "ok") : "unchecked";
+    const label = labels[g.name];
+    const start = livetv.startTime(g, label, state.data || {});
+    return {
+      id: g.id,
+      path: `ch_${g.id}/index.m3u8`,
+      tvgId: `htv-${g.id}`,
+      name: livetv.channelName(g, label),
+      gameId: g.gameId,
+      game: label ? `${label.away} @ ${label.home}` : g.name,
+      broadcaster: g.channel || null,
+      role: g.role || null,
+      group: livetv.groupOf(g, label, state.data || {}, now, winOpts()),
+      start: start ? new Date(start).toISOString() : null,
+      status,
+      playable: status !== "down",
+      playing: current.has(g.id),
+      score: Math.round(best * 100) / 100,
+      mirrors: { total: g.links.length, ok, failed, unchecked: g.links.length - ok - failed },
+      lastCheckAt: lastCheck ? new Date(lastCheck).toISOString() : null,
+    };
+  });
+  // Other channels for the same game, best first, so a player can offer or switch to one.
+  const rank = { ok: 0, unstable: 1, unchecked: 2, down: 3 };
+  for (const c of channels) {
+    c.alternates = channels.filter(o => o.gameId === c.gameId && o.id !== c.id)
+      .sort((a, b) => rank[a.status] - rank[b.status] || b.score - a.score).map(o => o.id);
+  }
+  const s = await summary();
+  return {
+    generatedAt: new Date(now).toISOString(),
+    server: { status: s.status, version: VERSION, uptimeSec: s.uptimeSec, lastScrape: s.lastScrape, scrapeError: s.scrapeError, liveGames: s.liveGames },
+    channels,
+  };
+}
+
 // Extract up to a few links at once and keep the first that works; the rest are
 // cancelled. Dropping the request (Jellyfin giving up) cancels them all.
 async function firstWorking(links, res) {
@@ -429,7 +491,8 @@ async function live(req, res, url) {
   const id = /^\/live\/([0-9a-f]+)\.m3u8$/.exec(url.pathname)?.[1];
   const statuses = checker.statuses();
   // A condensed channel (merged broadcasters) or, for old playlists and ?all=1, a single broadcaster's.
-  const game = livetv.condense(state.data, statuses, checker.score).find(g => g.id === id)
+  // Unfiltered, so a channel someone is watching doesn't vanish when its mirrors drop under HTV_MIN_SCORE.
+  const game = livetv.condense(state.data, statuses, checker.score, { filter: false }).find(g => g.id === id)
     || livetv.games(state.data, statuses, checker.score).find(g => g.id === id);
   if (!game) return sendJson(res, 404, { error: "unknown channel" });
   // A finished game has left the playlists; a viewer who is still polling it keeps it alive through `demand`.
@@ -528,6 +591,9 @@ function startHttp() {
         checks: checker.snapshot(),
         server: { version: VERSION, startedAt: state.startedAt },
       });
+    }
+    if (url.pathname === "/api/channels") {
+      return channelsJson(req).then(body => sendJson(res, 200, body), err => sendJson(res, 500, { error: err.message }));
     }
     if (url.pathname === "/api/summary") {
       return summary().then(body => sendJson(res, 200, body), err => sendJson(res, 500, { error: err.message }));

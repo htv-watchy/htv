@@ -18,7 +18,7 @@ It used to be an Electron desktop app plus an Android TV app. Both were deleted 
 | `src/sportsurge.js` | Extra mirrors from v2.sportsurge.net through Byparr (`HTV_BYPARR_URL`/`HTV_BYPARR_TOKEN`, or `<data>/byparr.json`; Cloudflare challenge). Fetches the hockey page and a game's page only within `HTV_SPORTSURGE_LEAD_MIN` of its start, caches them, and never blocks the scrape (returns the cache, refreshes in the background). Replaced GKStreams |
 | `src/scraper.js` | Fetches `https://onhockey.tv/schedule_table.php` (cp1251), parses with htmlparser2. Records `{league, game, time, feed, name, channel, link}` |
 | `src/stats.js` | NHL API (`api-web.nhle.com/v1/score/now`): `CGY @ EDM` labels and start times. onhockey lists games "away - home" |
-| `Dockerfile`, `docker-compose.yml` | Node + Chromium headless shell under `tini`; data in `/data`, thumbnails mounted at `/logos` (`HTV_LOGOS` in `.env`) |
+| `Dockerfile`, `docker/`, `docker-compose.yml`, `.env.example` | Node + Chromium headless shell + pinned MediaMTX 1.15.0 under `tini -g`. Every setting is an `ENV` default in the Dockerfile (documented in README → Settings; keep the two in step). `docker/start.sh` generates the MediaMTX configs (MPEG-TS on 8888, fMP4 on 8898) from `HTV_MTX_*` + `HTV_TOKEN` and stops the container if any process dies; `docker/healthcheck.js` is the image `HEALTHCHECK`. Compose keeps only ports, volumes, limits and machine-specific values from `.env` |
 
 ## How a tune works (the part that matters most)
 

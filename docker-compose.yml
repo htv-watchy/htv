@@ -1,51 +1,43 @@
-# Run on your home server:   docker compose up -d --build
-# Public via Caddy on the host: htv.fenna.tech { reverse_proxy 127.0.0.1:8787 { flush_interval -1 } }
+# htv + its bundled MediaMTX in one container. Every htv and MediaMTX setting has a default in the image
+# (README.md → Settings); this file only carries what an image can't set (ports, volumes, limits, restart)
+# and the machine-specific values, which come from .env (copy .env.example to .env and edit it).
+#   docker compose up -d            # pulls ghcr.io/htv-watchy/htv:latest
+#   docker compose up -d --build    # or builds this checkout
 services:
   htv:
+    image: ${HTV_IMAGE:-ghcr.io/htv-watchy/htv:latest}
     build: .
     container_name: htv-server
     restart: unless-stopped
-    ports:
-      - "8787:8787"
-    depends_on:
-      - byparr
     environment:
-      # Put HTV_TOKEN=<random string> in .env next to this file (git-ignored).
-      HTV_TOKEN: ${HTV_TOKEN:?set HTV_TOKEN in .env}
-      # Captcha/Cloudflare solver: schedule and NHL API fetches and link extractions that fail or hit a
-      # challenge are retried through it (unset = plain only; SportSurge uses it too). Slow and heavy, so a fallback.
-      HTV_BYPARR_URL: http://byparr:8191
-      HTV_BYPARR_CONCURRENCY: 2
-      HTV_BYPARR_COOLDOWN_MIN: 30   # a link Byparr already tried is left alone this long
-      HTV_CONCURRENCY: 2      # links checked at once
-      HTV_REFRESH_MIN: 5      # minutes between schedule scrapes
-      HTV_LOGOS: /logos       # thumbnails folder (the mount below)
-      # Every NHL game is scraped and served (set HTV_TEAM: EDM to follow one team). Links are checked only from 30 min
-      # before puck drop until 30 min after the end (finished games also leave the playlist and guide), and while someone has the channel tuned; otherwise
-      # nothing runs in Chromium and the schedule is scraped every 30 min instead of every 5.
-      HTV_LEAD_MIN: 30
-      HTV_POST_GAME_MIN: 30
-      HTV_GAME_MIN: 210
-      HTV_DEMAND_MIN: 20
-      HTV_WARM_LINKS: 3       # mirrors per channel kept checked while warm (0 = all)
-      HTV_IDLE_REFRESH_MIN: 30
-      # Playlist for IPTV apps (/api/m3u-edge): a client on this public name gets that MediaMTX URL.
-      HTV_EDGE_PUBLIC: "htvsource.duckdns.org=https://htvhls.duckdns.org"
-      HTV_CHROMIUM_NICE: 15   # link-check browser runs at low priority so it cannot starve the stream proxy (0 = off)
-      # HTV_DEMAND_SCOPE: game   # uncomment: keep every feed of a tuned game warm (instant feed switching, much more CPU)
-      HTV_DISABLE_GPU: "1"    # no GPU in the container; the software-GL process was the hottest one
-      HTV_BLOCK_HEAVY: "1"    # link checks skip images/fonts/video
+      - HTV_TOKEN=${HTV_TOKEN:?set HTV_TOKEN in .env}
+      - HTV_EDGE_PORT=${HTV_HLS_HOST_PORT:-8888}   # LAN edge-playlist URLs point at the published HLS port
+      # Passed through only when set in .env; otherwise the image default applies.
+      - HTV_EDGE_PUBLIC
+      - HTV_BYPARR_URL
+      - HTV_BYPARR_TOKEN
+      - HTV_MTX_WEBRTC
+      - HTV_MTX_WEBRTC_ADDITIONAL_HOSTS
+      - HTV_MTX_WEBRTC_STUN
+      # Any other setting overrides its image default the same way, e.g.:
+      # - HTV_TEAM=EDM
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:${HTV_HOST_PORT:-8787}:8787"        # playlists, guide, /live (Jellyfin)
+      - "${BIND_ADDR:-0.0.0.0}:${HTV_HLS_HOST_PORT:-8888}:8888"    # MediaMTX HLS (MPEG-TS): /ch_<id>/index.m3u8
+      - "${BIND_ADDR:-0.0.0.0}:${HTV_FMP4_HOST_PORT:-8898}:8898"   # MediaMTX HLS (fMP4, multi-audio)
+      # WebRTC (set HTV_MTX_WEBRTC=1 in .env), then uncomment:
+      # - "${BIND_ADDR:-0.0.0.0}:${HTV_WEBRTC_HOST_PORT:-8889}:8889"
+      # - "${HTV_WEBRTC_UDP_HOST_PORT:-8189}:8189/udp"
     volumes:
-      - ${HTV_LOGOS:-./htv-data/logos}:/logos:ro   # AWAY_vs_HOME.png thumbnails (set HTV_LOGOS in .env to use another folder)
-      - ./htv-data:/data      # caches (schedule, ad-block filters)
-    cpu_shares: 256           # yield to Jellyfin and the rest of the stack when the CPU is contended
-    shm_size: 512m            # Chromium needs more shared memory than Docker's 64 MB default
+      - ./htv-data:/data                            # caches (schedule, ad-block filters, link scores)
+      # - ${HTV_LOGOS_DIR:-./logos}:/data/logos:ro  # optional AWAY_vs_HOME.png thumbnails
+    shm_size: 512m                                  # Chromium needs more than Docker's 64 MB default
+    cpu_shares: 256                                 # yield to Jellyfin and the rest when the CPU is contended
 
-  # Solves captcha / Cloudflare challenges for pages htv scrapes (FlareSolverr-compatible API on :8191).
-  # Only reachable from other containers in this project; no port is published.
-  # Pinned Byparr release; CI publishes it as ghcr.io/htv-watchy/htv-byparr, and `docker compose up --build`
-  # builds the same release from upstream's Dockerfile (keep the tag in step with .github/workflows/docker.yml).
+  # Optional bundled captcha solver: `docker compose --profile byparr up -d` and set
+  # HTV_BYPARR_URL=http://byparr:8191 in .env. Keep the tag in step with .github/workflows/docker.yml.
   byparr:
+    profiles: [byparr]
     image: ghcr.io/htv-watchy/htv-byparr:v3.1.1
     build:
       context: https://github.com/ThePhaseless/Byparr.git#v3.1.1
@@ -53,17 +45,4 @@ services:
         VERSION: v3.1.1
     container_name: htv-byparr
     restart: unless-stopped
-    shm_size: 512m            # headless browser inside
-
-  mediamtx:
-    image: bluenviron/mediamtx:1.15.0   # pinned: newer releases require a session cookie that IPTVnator/TV apps may not send
-    container_name: htv-mediamtx
-    restart: unless-stopped
-    depends_on:
-      - htv
-    ports:
-      - "8888:8888"             # HLS / LL-HLS: http://<server>:8888/ch_<id>/index.m3u8
-      - "8889:8889"             # WebRTC (browser, sub-second)
-      - "8189:8189/udp"         # WebRTC media
-    volumes:
-      - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro   # generated from .env, see MEDIAMTX.md
+    shm_size: 512m

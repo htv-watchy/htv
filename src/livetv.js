@@ -75,7 +75,8 @@ const isEnglish = g => ["national"].includes(roleOf(g)) || ((roleOf(g) === "home
 
 // `score(link)` is a 0..1 stability estimate (checker.score). A channel is as good as its best mirror,
 // with a little credit for having spare ones.
-function condense(data, statuses = {}, score = () => 0.5) {
+function condense(data, statuses = {}, score = () => 0.5, opts = {}) {
+  if (process.env.HTV_CONDENSE === "broadcaster") return condenseByBroadcaster(data, statuses, score, opts);
   const raw = games(data, statuses, score);
   const hash = k => crypto.createHash("sha1").update(k).digest("hex").slice(0, 10);
   const chScore = c => Math.max(0, ...c.links.map(score)) + 0.04 * Math.min(4, c.links.length);
@@ -108,6 +109,77 @@ function condense(data, statuses = {}, score = () => 0.5) {
     // Only foreign-language feeds: keep the best one rather than dropping the game.
     if (!chosen.length) chosen.push(merged("any", chans));
     out.push(...chosen);
+  }
+  return out;
+}
+
+// ---- Per-broadcaster list (HTV_CONDENSE=broadcaster): one channel per game and broadcaster ----
+//
+// Every English or French broadcaster of a game gets one channel, whatever feed(s) it carries: its
+// mirrors from every source site are merged, best-rated first, so the channel plays the best one and
+// fails over to the next. "SN+" and "SN+ (required to disable an ad blocker)" are the same broadcaster.
+// Language feeds, foreign-market broadcasters of the home feed (Viaplay, V Sport...) and unnamed
+// channels are left out; a game with nothing else keeps its single best channel.
+const FOREIGN_CHANNEL = /(^|[^a-z])(viaplay|v sport|tv3|sky sport(?!s)|espn (netherlands|nl|[0-9])|dazn|nova|arena|sport tv|max sport|prima|bein|ziggo|c more|telia|eurosport|polsat|canal\+(?! ?rds))(?![a-z])/i;
+const broadcasterName = ch => (ch || "").replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
+const isFrench = c => FRENCH_FEED.test(c.feed || "") || /^french\b/i.test((c.feed || "").trim()) || FRENCH_CHANNEL.test(c.channel || "");
+const keepBroadcaster = c => {
+  if (!broadcasterName(c.channel)) return false;
+  if (isFrench(c)) return true;
+  return roleOf(c) !== "foreign" && !FOREIGN_CHANNEL.test(c.channel);
+};
+
+// Mirrors scoring below HTV_MIN_SCORE (checker.score, 0..1; unchecked = 0.5, last check failed <= ~0.35)
+// are dropped, and a broadcaster left with none is dropped. If that leaves a game with no broadcaster of
+// its home (or away) feed, the best one for that side is kept with all its mirrors and marked `rescue`:
+// the server then re-pings those mirrors past their failure backoff. National feeds cover both sides.
+// `filter: false` skips the threshold (used to look up a channel someone is already watching).
+const MIN_SCORE = () => { const v = process.env.HTV_MIN_SCORE; return v !== undefined && v !== "" && +v >= 0 ? +v : 0.35; };
+const SIDES = { home: ["home"], away: ["away"], national: ["home", "away"] };
+
+function condenseByBroadcaster(data, statuses = {}, score = () => 0.5, { filter = true } = {}) {
+  const raw = games(data, statuses, score);
+  const hash = k => crypto.createHash("sha1").update(k).digest("hex").slice(0, 10);
+  const chScore = c => Math.max(0, ...c.links.map(score)) + 0.04 * Math.min(4, c.links.length);
+  const min = filter ? MIN_SCORE() : -1;
+  const byGame = new Map();
+  for (const c of raw) {
+    const k = `${c.league}|${c.time}|${c.name}`;
+    if (!byGame.has(k)) byGame.set(k, []);
+    byGame.get(k).push(c);
+  }
+  const out = [];
+  for (const [gameKey, chans] of byGame) {
+    const groups = new Map();
+    for (const c of chans.filter(keepBroadcaster)) {
+      const b = broadcasterName(c.channel).toLowerCase();
+      if (!groups.has(b)) groups.set(b, []);
+      groups.get(b).push(c);
+    }
+    const merged = (key, pool) => {
+      const sorted = [...pool].sort((a, b) => chScore(b) - chScore(a));
+      const all = [...new Set(sorted.flatMap(c => c.links))].sort((a, b) => score(b) - score(a));
+      const links = all.filter(l => score(l) >= min);
+      const top = sorted[0];
+      const sides = new Set(isFrench(top) ? [] : pool.flatMap(c => SIDES[roleOf(c)] || []));
+      return { ...top, channel: broadcasterName(top.channel) || top.channel, id: hash(`${gameKey}|bc|${key}`), links, all, dropped: all.filter(l => !links.includes(l)), sides, members: pool.map(c => c.id), role: isFrench(top) ? "french" : roleOf(top) };
+    };
+    const cands = [...groups].map(([b, pool]) => merged(b, pool));
+    const picks = cands.filter(c => c.links.length);
+    // A side with candidates but nothing above the threshold: keep its best broadcaster and re-ping it.
+    for (const side of ["home", "away"]) {
+      if (picks.some(c => c.sides.has(side))) continue;
+      const rescue = cands.filter(c => c.sides.has(side) && !picks.includes(c)).sort((a, b) => chScore({ links: b.all }) - chScore({ links: a.all }))[0];
+      if (rescue) picks.push(Object.assign(rescue, { links: rescue.all, dropped: [], rescue: true }));
+    }
+    if (!picks.length && chans.length) {
+      const any = merged("any", [[...chans].sort((a, b) => chScore(b) - chScore(a))[0]]);
+      picks.push(any.links.length ? any : Object.assign(any, { links: any.all, dropped: [], rescue: true }));
+    }
+    // English before French, then best-rated first.
+    const best = c => Math.max(0, ...c.links.map(score));
+    picks.sort((a, b) => (a.role === "french") - (b.role === "french") || best(b) - best(a));
+    out.push(...picks.map(({ all, sides, ...c }) => c));
   }
   return out;
 }
@@ -233,4 +305,4 @@ function stalled(entry, text, now = Date.now(), minMs = 12000) {
   return now - entry.advancedAt > Math.max(minMs, 2.5 * target * 1000);
 }
 
-module.exports = { games, condense, roleOf, isEnglish, m3u, xmltv, hotLinks, stalled, settings, endTime, phase, listed, isFinal };
+module.exports = { channelName, groupOf, startTime, games, condense, condenseByBroadcaster, roleOf, isEnglish, m3u, xmltv, hotLinks, stalled, settings, endTime, phase, listed, isFinal };

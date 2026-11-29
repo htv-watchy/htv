@@ -1,5 +1,6 @@
-# Pulls each htv channel on demand: a viewer opening /ch_<id>/ makes MediaMTX fetch
-# http://htv:8787/live/<id>.m3u8, and every viewer shares that one pull. Contains HTV_TOKEN: git-ignored.
+# Optional: the image generates its MediaMTX configs itself (docker/start.sh). Mount a file like this one and
+# set HTV_MTX_CONFIG to its path in the container to use it instead. Pulls each htv channel on demand: a viewer
+# opening /ch_<id>/ makes MediaMTX fetch htv's /live/<id>.m3u8, and every viewer shares that one pull.
 logLevel: info
 readTimeout: 30s    # htv can take a while to find a mirror on a cold channel (default 10s gave up too early)
 rtsp: no
@@ -20,7 +21,7 @@ webrtcLocalUDPAddress: :8189
 webrtcAdditionalHosts: [htvrtc.duckdns.org]
 paths:
   "~^ch_([0-9a-f]+)$":
-    source: http://htv:8787/live/$G1.m3u8?token=YOUR_HTV_TOKEN
+    source: http://127.0.0.1:8787/live/$G1.m3u8?token=YOUR_HTV_TOKEN
     sourceOnDemand: yes
     sourceOnDemandStartTimeout: 30s
     sourceOnDemandCloseAfter: 60s
