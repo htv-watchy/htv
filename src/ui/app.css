@@ -59,7 +59,7 @@ a { color: var(--accent); text-decoration: none; }
 .masked { flex: 1; letter-spacing: .12em; font-size: 16px; overflow: hidden; white-space: nowrap; }
 .row { display: grid; gap: 16px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); align-items: start; }
 .row.r3 { --cols: 3; } .row.r1 { --cols: 1; }
-.inline { display: flex; gap: 12px; align-items: flex-end; } .inline > .field { flex: 1; }
+.inline { display: flex; gap: 12px; align-items: flex-start; } .inline > .field { flex: 1; } .inline > .field + * { padding-top: 26px; } /* the button lines up with the input, however long the hint */
 
 .switch { width: 40px; height: 22px; border-radius: 11px; background: var(--surface-hi); border: 1px solid var(--stroke-strong); position: relative; cursor: pointer; flex: none; padding: 0; }
 .switch::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; top: 2px; left: 2px; background: var(--text-dim); transition: left .15s; }

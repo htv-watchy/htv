@@ -5,6 +5,7 @@
 // (HTV_BYPARR_CONCURRENCY at once) and only made after a plain request was blocked or failed.
 const fs = require("fs");
 const path = require("path");
+const { normalizeUrl } = require("./config"); // "host:port" works too
 const TIMEOUT_MS = Number(process.env.HTV_BYPARR_TIMEOUT_SEC || 60) * 1000;
 const CONCURRENCY = Math.max(1, Number(process.env.HTV_BYPARR_CONCURRENCY || 2));
 
@@ -13,7 +14,7 @@ const CONCURRENCY = Math.max(1, Number(process.env.HTV_BYPARR_CONCURRENCY || 2))
 function config() {
   let file = {};
   try { file = JSON.parse(fs.readFileSync(path.join(process.env.HTV_DATA || "htv-data", "byparr.json"), "utf8")); } catch {}
-  return { url: (process.env.HTV_BYPARR_URL || file.url || "").replace(/\/+$/, ""), token: process.env.HTV_BYPARR_TOKEN || file.token || "" };
+  return { url: normalizeUrl(process.env.HTV_BYPARR_URL || file.url || ""), token: process.env.HTV_BYPARR_TOKEN || file.token || "" };
 }
 
 const enabled = () => !!config().url;
@@ -51,6 +52,11 @@ async function solve(url, { signal } = {}) {
       headers: { "Content-Type": "application/json", ...(token ? { "X-Byparr-Token": token } : {}) },
       body: JSON.stringify({ cmd: "request.get", url, maxTimeout: TIMEOUT_MS, blockMedia: true }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS + 10000)]) : AbortSignal.timeout(TIMEOUT_MS + 10000),
+    }).catch(err => {
+      // "fetch failed" alone hides the usual cause with a MagicDNS address: the container can't resolve it.
+      const code = err.cause?.code;
+      if (code === "ENOTFOUND" || code === "EAI_AGAIN") throw new Error(`can't resolve ${new URL(api).hostname} (${code}); see README → Tailscale names`);
+      throw err;
     });
     if (!res.ok) throw new Error(`byparr HTTP ${res.status}`);
     const data = await res.json();

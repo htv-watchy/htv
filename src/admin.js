@@ -10,6 +10,8 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const dns = require("dns").promises;
+const net = require("net");
 const config = require("./config");
 
 const UI = path.join(__dirname, "ui");
@@ -75,9 +77,20 @@ function createAdmin(ctx) {
 
   let byparrCache = null;
   async function testByparr(url, token) {
-    url = (url || "").replace(/\/+$/, "");
+    url = config.normalizeUrl(url);
     if (!url) return { ok: false, state: "off", message: "No Byparr address set" };
     const t0 = Date.now();
+    // Name first, so "the container can't resolve this name" isn't reported as a vague fetch failure.
+    let host;
+    try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return { ok: false, state: "down", message: "Not a valid address" }; }
+    if (!net.isIP(host)) {
+      try { await dns.lookup(host); } catch (err) {
+        const tailnet = /\.ts\.net$/i.test(host) || !host.includes(".");
+        return { ok: false, state: "down", dns: false, ms: Date.now() - t0,
+          message: `Can't resolve "${host}" from inside the container (${err.code || err.message}).` +
+            (tailnet ? " For a Tailscale name, the host must run Tailscale with MagicDNS, and the container must use its resolver: README → Tailscale names." : " Check the name, or use an IP.") };
+      }
+    }
     for (const p of ["/health", "/"]) {
       try {
         const r = await fetch(url + p, { headers: token ? { "X-Byparr-Token": token } : {}, signal: AbortSignal.timeout(5000) });
@@ -87,7 +100,8 @@ function createAdmin(ctx) {
         if (r.status === 404 && p === "/health") continue;
         return { ok: r.status < 500, state: r.status < 500 ? (ms > 2000 ? "slow" : "ok") : "down", ms, status: r.status, version, message: `Answered in ${ms} ms${version ? ` · Byparr ${version}` : ""}` };
       } catch (err) {
-        return { ok: false, state: "down", ms: Date.now() - t0, message: err.name === "TimeoutError" ? "No answer within 5 s" : `Can't reach it: ${err.cause?.code || err.message}` };
+        const code = err.cause?.code || err.message;
+        return { ok: false, state: "down", ms: Date.now() - t0, message: err.name === "TimeoutError" ? `"${host}" resolved, but no answer within 5 s` : `Can't reach it: ${code}${code === "ECONNREFUSED" ? " (nothing listening on that port)" : ""}` };
       }
     }
     return { ok: false, state: "down", message: "No answer" };
@@ -113,7 +127,8 @@ function createAdmin(ctx) {
   }
 
   async function saveSettings(req, res, body) {
-    const values = body.values || {};
+    const values = { ...(body.values || {}) };
+    for (const k of Object.keys(values)) if (values[k] !== null) values[k] = config.normalize(k, values[k]);
     const r = config.resolve();
     const errors = {};
     for (const [k, v] of Object.entries(values)) {

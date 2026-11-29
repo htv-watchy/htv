@@ -42,7 +42,7 @@ curl "localhost:8788/api/m3u?token=t"
 ffmpeg -i "http://localhost:8788/live/<id>.m3u8?token=t" -t 10 -c copy -f null -   # what Jellyfin does
 ```
 
-- No unit tests. Verify with ffmpeg against `/live/…`, the server log (`ok`/`fail` per link, `live ok …` per tune), and for Jellyfin itself `docker exec jellyfin /usr/lib/jellyfin-ffmpeg/ffmpeg …` on the server.
+- `npm test` runs the unit tests (node:test). `npm run test:ui` types into every input of the setup wizard and Settings in headless Chromium (needs a Chromium; `HTV_TEST_CHROMIUM` for a path): run it after UI changes, since a re-render on input loses the cursor. Verify streaming with ffmpeg against `/live/…`, the server log (`ok`/`fail` per link, `live ok …` per tune), and for Jellyfin itself `docker exec jellyfin /usr/lib/jellyfin-ffmpeg/ffmpeg …` on the server.
 - Deploy: `git push`, then on the zimaboard `cd /mnt/nvme/htv && git pull && docker compose up -d --build` (`ssh mfan@zimaboard` works non-interactively; see memory).
 
 ## Server

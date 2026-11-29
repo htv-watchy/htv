@@ -106,13 +106,37 @@ like) are ignored; keep them where those services read them.
 | `HTV_EDGE_PUBLIC` | *(empty)* | `"<hostname>=<public MediaMTX URL>"`, comma-separated: what `/api/m3u-edge` hands a client that reached htv on that name |
 | `HTV_EDGE_PORT` | `8888` | Port in LAN edge-playlist URLs (`http://<host>:<port>/ch_<id>/…`): the host port MediaMTX HLS is published on |
 | `HTV_LIVE_SHARE_MS` | `1500` | Concurrent `/live` polls of one channel within this window share one upstream fetch |
-| `HTV_BYPARR_URL` | `http://192.168.2.152:8193` | Byparr / FlareSolverr-style captcha solver, used as a fallback for schedule, NHL API and link pages and for SportSurge. Set empty to use `<data>/byparr.json` or run without |
+| `HTV_BYPARR_URL` | `http://192.168.2.152:8193` | Byparr / FlareSolverr-style captcha solver (IP, Docker name or Tailscale name, `http://` optional: see Tailscale names below), used as a fallback for schedule, NHL API and link pages and for SportSurge. Set empty to use `<data>/byparr.json` or run without |
 | `HTV_BYPARR_TOKEN` | *(empty)* | Sent as `X-Byparr-Token` |
 | `HTV_BYPARR_TIMEOUT_SEC` | `60` | Per solve |
 | `HTV_BYPARR_CONCURRENCY` | `1` | Solves at once |
 | `HTV_BYPARR_COOLDOWN_MIN` | `120` | A link Byparr already tried is left alone this long |
 | `HTV_SPORTSURGE_LEAD_MIN` | `60` | SportSurge pages are fetched only this long before a game |
 | `HTV_SPORTSURGE_REFRESH_MIN` | `30` | SportSurge cache refresh |
+
+### Tailscale names (MagicDNS) for Byparr
+
+Byparr's address can be a Tailscale MagicDNS name instead of an IP: the full name
+(`zimaboard.tail1234.ts.net:8193`) or the short one (`zimaboard:8193`). `http://` is added if you leave it
+out. htv resolves the name inside the container, so the container has to use a resolver that knows the
+tailnet. **Test** next to the address (setup wizard and Settings → Sources) checks exactly that, and says
+"Can't resolve …" when it can't; the Status page and the log (`can't resolve <name>`) say the same.
+
+- **Linux host running Tailscale (the Pi, the Zimaboard).** If the host's `/etc/resolv.conf` lists
+  `100.100.100.100` (Tailscale manages DNS itself), Docker passes it and the tailnet search domain on to the
+  container and nothing else is needed. If the host uses systemd-resolved (`nameserver 127.0.0.53`), Docker
+  falls back to the global upstream servers, which don't know tailnet names. Point the container at
+  Tailscale's resolver in compose:
+  ```yaml
+      dns: [100.100.100.100]
+      dns_search: [tail1234.ts.net]   # your tailnet's domain (tailscale status --json | jq -r .MagicDNSSuffix); needed for short names
+  ```
+  `100.100.100.100` also answers ordinary names (it forwards them to the host's upstream), but only while
+  Tailscale is up on the host.
+- **macOS with Colima.** The Colima VM asks macOS, and macOS sends `*.ts.net` to Tailscale, so the full name
+  works without changes. Short names don't reach the tailnet search domain this way: use the full name, or
+  add the same `dns:` / `dns_search:` lines.
+- **Byparr in the same compose project** (profile `byparr`): no Tailscale needed, use `http://byparr:8191`.
 
 ### Bundled MediaMTX (1.15.0, pinned)
 
