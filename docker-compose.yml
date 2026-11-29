@@ -1,41 +1,35 @@
-# htv + its bundled MediaMTX in one container. Every htv and MediaMTX setting has a default in the image
-# (README.md → Settings); this file only carries what an image can't set (ports, volumes, limits, restart)
-# and the machine-specific values, which come from .env (copy .env.example to .env and edit it).
+# htv + its bundled MediaMTX in one container. No .env needed: open http://<host>:8787 after the first
+# start, sign in with the one-time setup code from `docker logs htv-server`, and the web UI saves every
+# setting (token and secrets included) to ./htv-data/htv-config.json. README.md → Settings.
 #   docker compose up -d            # pulls ghcr.io/htv-watchy/htv:latest
 #   docker compose up -d --build    # or builds this checkout
 services:
   htv:
-    image: ${HTV_IMAGE:-ghcr.io/htv-watchy/htv:latest}
+    image: ghcr.io/htv-watchy/htv:latest
     build: .
     container_name: htv-server
     restart: unless-stopped
-    environment:
-      - HTV_TOKEN=${HTV_TOKEN:?set HTV_TOKEN in .env}
-      - HTV_EDGE_PORT=${HTV_HLS_HOST_PORT:-8888}   # LAN edge-playlist URLs point at the published HLS port
-      # Passed through only when set in .env; otherwise the image default applies.
-      - HTV_EDGE_PUBLIC
-      - HTV_BYPARR_URL
-      - HTV_BYPARR_TOKEN
-      - HTV_MTX_WEBRTC
-      - HTV_MTX_WEBRTC_ADDITIONAL_HOSTS
-      - HTV_MTX_WEBRTC_STUN
-      # Any other setting overrides its image default the same way, e.g.:
-      # - HTV_TEAM=EDM
     ports:
-      - "${BIND_ADDR:-0.0.0.0}:${HTV_HOST_PORT:-8787}:8787"        # playlists, guide, /live (Jellyfin)
-      - "${BIND_ADDR:-0.0.0.0}:${HTV_HLS_HOST_PORT:-8888}:8888"    # MediaMTX HLS (MPEG-TS): /ch_<id>/index.m3u8
-      - "${BIND_ADDR:-0.0.0.0}:${HTV_FMP4_HOST_PORT:-8898}:8898"   # MediaMTX HLS (fMP4, multi-audio)
-      # WebRTC (set HTV_MTX_WEBRTC=1 in .env), then uncomment:
-      # - "${BIND_ADDR:-0.0.0.0}:${HTV_WEBRTC_HOST_PORT:-8889}:8889"
-      # - "${HTV_WEBRTC_UDP_HOST_PORT:-8189}:8189/udp"
+      # host:container. The container side is what the web UI calls the htv / HLS / fMP4 port; change the
+      # host side here (and Settings → Network → Edge playlist port if you move 8888).
+      - "8787:8787"   # htv: web UI, playlists, guide, /live (Jellyfin)
+      - "8888:8888"   # MediaMTX HLS (MPEG-TS): /ch_<id>/index.m3u8
+      - "8898:8898"   # MediaMTX HLS (fMP4, multi-audio)
+      # WebRTC (Settings → WebRTC), then uncomment:
+      # - "8889:8889"
+      # - "8189:8189/udp"
+      # Behind a reverse proxy on this host, publish on loopback only, e.g. "127.0.0.1:8787:8787".
     volumes:
-      - ./htv-data:/data                            # caches (schedule, ad-block filters, link scores)
-      # - ${HTV_LOGOS_DIR:-./logos}:/data/logos:ro  # optional AWAY_vs_HOME.png thumbnails
-    shm_size: 512m                                  # Chromium needs more than Docker's 64 MB default
-    cpu_shares: 256                                 # yield to Jellyfin and the rest when the CPU is contended
+      - ./htv-data:/data   # settings file + caches (schedule, ad-block filters, link scores)
+      # - ./logos:/data/logos:ro   # optional AWAY_vs_HOME.png thumbnails
+    # Optional: an environment variable overrides the saved setting and locks it in the web UI.
+    # environment:
+    #   - HTV_TEAM=EDM
+    shm_size: 512m      # Chromium needs more than Docker's 64 MB default
+    cpu_shares: 256     # yield to Jellyfin and the rest when the CPU is contended
 
-  # Optional bundled captcha solver: `docker compose --profile byparr up -d` and set
-  # HTV_BYPARR_URL=http://byparr:8191 in .env. Keep the tag in step with .github/workflows/docker.yml.
+  # Optional bundled captcha solver: `docker compose --profile byparr up -d`, then set
+  # Settings → Sources → Byparr URL to http://byparr:8191. Keep the tag in step with .github/workflows/docker.yml.
   byparr:
     profiles: [byparr]
     image: ghcr.io/htv-watchy/htv-byparr:v3.1.1

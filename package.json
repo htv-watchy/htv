@@ -1,6 +1,6 @@
 {
   "name": "htv",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "onhockey.tv scraper and Jellyfin Live TV tuner for NHL games",
   "main": "src/server.js",
   "scripts": {
