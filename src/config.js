@@ -23,7 +23,6 @@ const crypto = require("crypto");
 const S = [
   // Access
   ["HTV_TOKEN", "access", "Access token", "", { type: "secret", hint: "Clients send it as ?token= or an Authorization: Bearer header. 64 hex characters is plenty." }],
-  ["HTV_HOST", "access", "Listen address in container", "0.0.0.0", { hint: "Address htv listens on inside the container." }],
   // Network
   ["HTV_PORT", "network", "htv port", "8787", { type: "number", hint: "Playlists, guide and /live. Docker publishes it: keep compose's ports in step." }],
   ["HTV_MTX_HLS_PORT", "network", "HLS (MPEG-TS) port", "8888", { type: "number", hint: "/ch_<id>/index.m3u8, single audio track." }],
@@ -66,6 +65,8 @@ const S = [
   ["HTV_MTX_WEBRTC_ADDITIONAL_HOSTS", "webrtc", "Advertised hosts", "", { type: "list", hint: "Public host names or IPs, comma-separated." }],
   ["HTV_MTX_WEBRTC_STUN", "webrtc", "STUN / TURN servers", "", { type: "list", hint: "Comma-separated, e.g. stun:stun.l.google.com:19302" }],
   // Advanced
+  // Not in the wizard: in Docker it stays 0.0.0.0 and compose's ports: lines decide who can connect.
+  ["HTV_HOST", "advanced", "Listen address (inside the container)", "0.0.0.0", { hint: "Keep 0.0.0.0 in Docker: who can connect is set by the ports: lines in compose. Must be an address the container has; otherwise htv falls back to 0.0.0.0." }],
   ["HTV_CONCURRENCY", "advanced", "Links checked at once", "2", { type: "number" }],
   ["HTV_REFRESH_MIN", "advanced", "Scrape interval (min)", "5", { type: "number" }],
   ["HTV_IDLE_REFRESH_MIN", "advanced", "Idle scrape interval (min)", "30", { type: "number", hint: "When no game is within 3 h." }],
@@ -220,6 +221,7 @@ function validate(key, value) {
   if (s.type === "bool" && !["", "0", "1"].includes(v)) return "must be on or off";
   if (s.type === "select" && !s.options.some(([o]) => o === v)) return "not one of the choices";
   if (key === "HTV_TOKEN" && v.length < 16) return "use at least 16 characters";
+  if (key === "HTV_HOST" && v && !require("net").isIP(v)) return "must be an IP address, such as 0.0.0.0";
   if (key === "HTV_TEAM" && v && !/^[A-Z]{2,3}$/.test(v)) return "use the team's tricode, such as EDM";
   if (key === "HTV_BYPARR_URL" && v) return urlError(normalizeUrl(v));
   if (key === "HTV_EDGE_PUBLIC" && v && !v.split(",").every(e => /^[^=\s]+=https?:\/\/\S+$/.test(e))) return "each entry is host=https://url";

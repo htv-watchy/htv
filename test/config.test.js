@@ -113,3 +113,9 @@ test("Byparr addresses: IPs, Docker names and Tailscale MagicDNS names, with or 
   assert.equal(config.normalize("HTV_BYPARR_URL", ""), "");
   assert.equal(config.normalize("HTV_TEAM", "EDM"), "EDM");
 });
+
+test("the listen address must be an IP", () => {
+  assert.equal(config.validate("HTV_HOST", "0.0.0.0"), null);
+  assert.equal(config.validate("HTV_HOST", "::"), null);
+  assert.match(config.validate("HTV_HOST", "zimaboard"), /IP address/);
+});

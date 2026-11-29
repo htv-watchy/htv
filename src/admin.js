@@ -12,6 +12,7 @@ const path = require("path");
 const crypto = require("crypto");
 const dns = require("dns").promises;
 const net = require("net");
+const os = require("os");
 const config = require("./config");
 
 const UI = path.join(__dirname, "ui");
@@ -107,6 +108,13 @@ function createAdmin(ctx) {
     return { ok: false, state: "down", message: "No answer" };
   }
 
+  // A listen address the container doesn't have would leave htv unreachable (and this page with it).
+  function hostError(v) {
+    if (!v || ["0.0.0.0", "::"].includes(v)) return null;
+    const mine = Object.values(os.networkInterfaces()).flat().map(a => a.address);
+    return mine.includes(v) ? null : `this container has no address ${v} (it has ${mine.join(", ")}). Use 0.0.0.0, and set who can connect in compose's ports: lines`;
+  }
+
   // Is a local port answering at all (MediaMTX returns 404 with no channel open)?
   async function portUp(port) {
     if (!port || port === "0") return null;
@@ -134,7 +142,7 @@ function createAdmin(ctx) {
     for (const [k, v] of Object.entries(values)) {
       if (v === null && config.SECRET.has(k)) continue; // unchanged secret
       if (r[k]?.source === "env") { errors[k] = "Set by an environment variable, which overrides this page. Remove it from the container's environment to manage it here."; continue; }
-      const e = config.validate(k, v);
+      const e = config.validate(k, v) || (k === "HTV_HOST" ? hostError(v) : null);
       if (e) errors[k] = e;
     }
     const token = values.HTV_TOKEN ?? null;

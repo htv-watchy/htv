@@ -76,7 +76,7 @@ like) are ignored; keep them where those services read them.
 |---|---|---|
 | `HTV_TOKEN` | *(none: set in the setup wizard)* | Clients send it as `?token=` or `Authorization: Bearer`. Also signs you in to the web UI |
 | `HTV_PORT` | `8787` | Port htv listens on inside the container |
-| `HTV_HOST` | `0.0.0.0` | Address htv listens on |
+| `HTV_HOST` | `0.0.0.0` | Address htv listens on inside the container (Settings → Advanced). Keep `0.0.0.0` in Docker; an address the container doesn't have is refused by the web UI, and htv falls back to `0.0.0.0` with a log line |
 | `HTV_DATA` | `/data` | The settings file and caches (set by the image, not editable in the web UI): schedule, ad-block filters, link scores, `browser-hosts.json`, optional `byparr.json` |
 | `HTV_LOGOS` | `<data>/logos` | Folder of `AWAY_vs_HOME.png` thumbnails |
 | `HTV_TEAM` | *(empty: every team)* | Serve only this NHL team (tricode, e.g. `EDM`) |
@@ -122,20 +122,21 @@ out. htv resolves the name inside the container, so the container has to use a r
 tailnet. **Test** next to the address (setup wizard and Settings → Sources) checks exactly that, and says
 "Can't resolve …" when it can't; the Status page and the log (`can't resolve <name>`) say the same.
 
-- **Linux host running Tailscale (the Pi, the Zimaboard).** If the host's `/etc/resolv.conf` lists
-  `100.100.100.100` (Tailscale manages DNS itself), Docker passes it and the tailnet search domain on to the
-  container and nothing else is needed. If the host uses systemd-resolved (`nameserver 127.0.0.53`), Docker
-  falls back to the global upstream servers, which don't know tailnet names. Point the container at
-  Tailscale's resolver in compose:
+- **Point the container at Tailscale's resolver** (`100.100.100.100`) when the host's resolver doesn't
+  pass the tailnet on, and keep an ordinary resolver second: Tailscale's resolver doesn't always answer
+  public names (on macOS it doesn't), and Docker moves on to the next server when the first can't answer.
   ```yaml
-      dns: [100.100.100.100]
-      dns_search: [tail1234.ts.net]   # your tailnet's domain (tailscale status --json | jq -r .MagicDNSSuffix); needed for short names
+      dns: [100.100.100.100, 192.168.5.1]   # second: your usual resolver (192.168.5.1 under Colima; the router or 1.1.1.1 on Linux)
+      dns_search: [tail1234.ts.net]         # your tailnet's suffix (tailscale status --json | jq -r .MagicDNSSuffix); needed for short names
   ```
-  `100.100.100.100` also answers ordinary names (it forwards them to the host's upstream), but only while
-  Tailscale is up on the host.
-- **macOS with Colima.** The Colima VM asks macOS, and macOS sends `*.ts.net` to Tailscale, so the full name
-  works without changes. Short names don't reach the tailnet search domain this way: use the full name, or
-  add the same `dns:` / `dns_search:` lines.
+- **Linux host running Tailscale (the Pi, the Zimaboard).** If the host's `/etc/resolv.conf` lists
+  `100.100.100.100` (Tailscale manages DNS itself), Docker passes it and the search domain on and nothing
+  else is needed. If the host uses systemd-resolved (`nameserver 127.0.0.53`), add the lines above.
+- **macOS with Colima.** Colima's resolver (`192.168.5.1`, which asks macOS) passes MagicDNS names on only
+  some of the time, and short names never: add the lines above.
+- **Byparr must listen on its Tailscale address.** A name that resolves to the `100.x` address still gets
+  "connection refused" if Byparr is published only on the LAN address (for example
+  `192.168.2.152:8193:8191` in its compose). Publish it on `0.0.0.0` or on the Tailscale IP as well.
 - **Byparr in the same compose project** (profile `byparr`): no Tailscale needed, use `http://byparr:8191`.
 
 ### Bundled MediaMTX (1.15.0, pinned)

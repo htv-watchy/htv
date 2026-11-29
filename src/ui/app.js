@@ -264,7 +264,7 @@ function wizard() {
             step < 5 ? btn("primary", "Continue", "arrow-right", next) : btn("primary", "Save and start htv", "check", finish)))));
     window.scrollTo(0, y);
   };
-  const STEP_KEYS = { 1: ["HTV_TOKEN", "HTV_HOST"], 2: ["HTV_PORT", "HTV_MTX_HLS_PORT", "HTV_MTX_FMP4_PORT", "HTV_EDGE_PUBLIC", "HTV_EDGE_PORT"], 3: ["HTV_BYPARR_URL", "HTV_TEAM", "HTV_CONDENSE", "HTV_MIN_SCORE"], 4: ["HTV_MTX_SEGMENT_DURATION", "HTV_MTX_SEGMENT_COUNT", "HTV_LOGOS"] };
+  const STEP_KEYS = { 1: ["HTV_TOKEN"], 2: ["HTV_PORT", "HTV_MTX_HLS_PORT", "HTV_MTX_FMP4_PORT", "HTV_EDGE_PUBLIC", "HTV_EDGE_PORT"], 3: ["HTV_BYPARR_URL", "HTV_TEAM", "HTV_CONDENSE", "HTV_MIN_SCORE"], 4: ["HTV_MTX_SEGMENT_DURATION", "HTV_MTX_SEGMENT_COUNT", "HTV_LOGOS"] };
   function next() {
     // Check this step's values locally before moving on; the server checks everything again on save.
     for (const k of STEP_KEYS[step] || []) { const e = check(k); if (e) S.errors[k] = e; }
@@ -339,7 +339,6 @@ const STEP_BODY = {
   1: () => [
     callout("shield-check", "You unlocked this page with the one-time setup code from the container log. After setup it asks for the access token instead.", "accent"),
     field("HTV_TOKEN", { generateLabel: "Generate new", hint: "Generated in your browser: 64 hex characters. Hidden by default; the eye shows it, the copy button copies it." }),
-    field("HTV_HOST"),
   ],
   2: () => [
     row(".r3", field("HTV_PORT", { hint: "M3U, XMLTV, /live" }), field("HTV_MTX_HLS_PORT", { hint: "/ch_<id>/index.m3u8" }), field("HTV_MTX_FMP4_PORT", { hint: "Multi-audio feeds. 0 = off" })),
@@ -372,7 +371,7 @@ const STEP_BODY = {
       h("div.rh", {}, h("span.overline.dim", {}, title), h("button.linklike", { type: "button", onclick: () => { step = s; rerender(); } }, "Edit")),
       items.map(([label, keys]) => h("div.rr", {}, h("div", {}, h("span.label-s", {}, label), h("span.caption.faint", {}, keys.join(" · "))), h("div", {}, keys.map(show).join(" · ")))));
     return [
-      box("Access", 1, [["Access token", ["HTV_TOKEN"]], ["Listen address", ["HTV_HOST"]]]),
+      box("Access", 1, [["Access token", ["HTV_TOKEN"]]]),
       box("Network", 2, [["Ports (htv · HLS · fMP4)", ["HTV_PORT", "HTV_MTX_HLS_PORT", "HTV_MTX_FMP4_PORT"]], ["Public address", ["HTV_EDGE_PUBLIC"]], ["LAN playlist port", ["HTV_EDGE_PORT"]]]),
       box("Sources", 3, [["Byparr", ["HTV_BYPARR_URL"]], ["Channel layout", ["HTV_CONDENSE", "HTV_MIN_SCORE"]], ["Team", ["HTV_TEAM"]]]),
       box("Streaming", 4, [["MediaMTX", ["HTV_MEDIAMTX", "HTV_MTX_SEGMENT_DURATION", "HTV_MTX_SEGMENT_COUNT"]], ["WebRTC", ["HTV_MTX_WEBRTC"]], ["Folders", ["HTV_DATA", "HTV_LOGOS"]]]),
@@ -422,7 +421,7 @@ let group = "access", query = "";
 const groupSummary = g => {
   const v = val;
   switch (g) {
-    case "access": return (S.by.HTV_TOKEN.isSet || S.values.HTV_TOKEN ? "Token set" : "No token") + " · " + v("HTV_HOST");
+    case "access": return (S.by.HTV_TOKEN.isSet || S.values.HTV_TOKEN ? "Token set" : "No token");
     case "network": return [v("HTV_PORT"), v("HTV_MTX_HLS_PORT"), v("HTV_MTX_FMP4_PORT")].join(" · ");
     case "public": return v("HTV_EDGE_PUBLIC") ? v("HTV_EDGE_PUBLIC").split(",").map(e => e.split("=")[0]).join(", ") : "Not set";
     case "sources": return v("HTV_BYPARR_URL") ? "Byparr, SportSurge" : "No captcha solver";
@@ -439,7 +438,7 @@ function groupFields(g) {
   const all = S.list.filter(s => s.group === g).map(s => s.key);
   const pairs = keys => { const out = []; for (let i = 0; i < keys.length; i += 2) out.push(row("", field(keys[i]), keys[i + 1] ? field(keys[i + 1]) : h("div"))); return out; };
   switch (g) {
-    case "access": return [field("HTV_TOKEN"), callout("warning", "Rotating the token signs out Jellyfin, IPTV apps and the stream host until they get the new one.", "accent"), field("HTV_HOST")];
+    case "access": return [field("HTV_TOKEN"), callout("warning", "Rotating the token signs out Jellyfin, IPTV apps and the stream host until they get the new one.", "accent")];
     case "network": return [row(".r3", field("HTV_PORT"), field("HTV_MTX_HLS_PORT"), field("HTV_MTX_FMP4_PORT")), field("HTV_EDGE_PORT"), callout("info", "Ports inside the container. If you change one, change the ports: line of your compose file too.")];
     case "public": return [field("HTV_EDGE_PUBLIC")];
     case "sources": {

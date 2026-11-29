@@ -637,7 +637,20 @@ function startHttp() {
     }
     sendJson(res, 404, { error: "not found" });
   });
-  server.listen(PORT, HOST, () => log(`htv server ${VERSION} listening on ${HOST}:${PORT}${TOKEN ? " (token required)" : ""}`));
+  server.once("listening", () => log(`htv server ${VERSION} listening on ${server.address().address}:${PORT}${TOKEN ? " (token required)" : ""}`));
+  // A listen address the container doesn't have (say a DNS server's IP typed into the setting) would leave htv
+  // and its web UI unreachable with no way back: listen on every address instead and say why. Any other listen
+  // error ends the process, so the container restarts rather than running without its HTTP server.
+  server.once("error", err => {
+    if (HOST !== "0.0.0.0" && ["EADDRNOTAVAIL", "EINVAL", "EAFNOSUPPORT", "ENOTFOUND"].includes(err.code)) {
+      log(`can't listen on ${HOST}:${PORT} (${err.code}): this container has no such address; listening on 0.0.0.0 instead. Fix it in Settings → Advanced → Listen address`);
+      server.once("error", e => { console.error(`can't listen on 0.0.0.0:${PORT}: ${e.message}`); process.exit(1); });
+      return server.listen(PORT, "0.0.0.0");
+    }
+    console.error(`can't listen on ${HOST}:${PORT}: ${err.message}`);
+    process.exit(1);
+  });
+  server.listen(PORT, HOST);
 }
 
 (async () => {
