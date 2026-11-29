@@ -294,6 +294,7 @@ const normUrl = v => { v = String(v ?? "").trim(); if (v && !/^[a-z][a-z0-9+.-]*
 function urlError(v) {
   let u; try { u = new URL(normUrl(v)); } catch { return "Not an address: use host:port or http://host:port"; }
   if (!/^https?:$/.test(u.protocol)) return "Must be http:// or https://";
+  if (u.protocol === "http:" && !u.port) return "Add Byparr's port, such as zimaboard:8193";
   const host = u.hostname.replace(/^\[|\]$/g, "");
   if (!host.includes(":") && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i.test(host)) return "The host name has characters a DNS name can't have";
   return null;
@@ -325,6 +326,8 @@ const TITLES = {
 function byparrTest(resultBox) {
   return btn("secondary", "Test", "plugs", async e => {
     const b = e.currentTarget; b.disabled = true;
+    const bad = val("HTV_BYPARR_URL") && urlError(val("HTV_BYPARR_URL"));
+    if (bad) { resultBox.replaceChildren(pill("error", "Check address"), h("span.body-s.dim", {}, bad)); b.disabled = false; return; }
     resultBox.replaceChildren(h("span.dim.body-s", {}, "Testing…"));
     try {
       const r = await api("POST", "/test-byparr", { url: val("HTV_BYPARR_URL"), token: typeof S.values.HTV_BYPARR_TOKEN === "string" ? S.values.HTV_BYPARR_TOKEN : null });

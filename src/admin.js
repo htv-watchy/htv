@@ -77,13 +77,17 @@ function createAdmin(ctx) {
   const tooMany = () => { const now = Date.now(); fails = fails.filter(t => now - t < 60000); return fails.length >= 10; };
 
   let byparrCache = null;
+  const TEST_TIMEOUT_MS = 10000, HEALTH_TIMEOUT_MS = 15000;
+  const versionOf = { url: null, version: null };
   async function testByparr(url, token) {
     url = config.normalizeUrl(url);
     if (!url) return { ok: false, state: "off", message: "No Byparr address set" };
+    const bad = config.validate("HTV_BYPARR_URL", url);
+    if (bad) return { ok: false, state: "down", message: bad[0].toUpperCase() + bad.slice(1) };
     const t0 = Date.now();
     // Name first, so "the container can't resolve this name" isn't reported as a vague fetch failure.
-    let host;
-    try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return { ok: false, state: "down", message: "Not a valid address" }; }
+    let host, port;
+    try { const u = new URL(url); host = u.hostname.replace(/^\[|\]$/g, ""); port = u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return { ok: false, state: "down", message: "Not a valid address" }; }
     if (!net.isIP(host)) {
       try { await dns.lookup(host); } catch (err) {
         const tailnet = /\.ts\.net$/i.test(host) || !host.includes(".");
@@ -92,20 +96,27 @@ function createAdmin(ctx) {
             (tailnet ? " For a Tailscale name, the host must run Tailscale with MagicDNS, and the container must use its resolver: README → Tailscale names." : " Check the name, or use an IP.") };
       }
     }
-    for (const p of ["/health", "/"]) {
-      try {
-        const r = await fetch(url + p, { headers: token ? { "X-Byparr-Token": token } : {}, signal: AbortSignal.timeout(5000) });
-        const ms = Date.now() - t0;
-        let version = null;
-        try { const j = await r.json(); version = j.version || j.byparr_version || null; } catch {}
-        if (r.status === 404 && p === "/health") continue;
-        return { ok: r.status < 500, state: r.status < 500 ? (ms > 2000 ? "slow" : "ok") : "down", ms, status: r.status, version, message: `Answered in ${ms} ms${version ? ` · Byparr ${version}` : ""}` };
-      } catch (err) {
-        const code = err.cause?.code || err.message;
-        return { ok: false, state: "down", ms: Date.now() - t0, message: err.name === "TimeoutError" ? `"${host}" resolved, but no answer within 5 s` : `Can't reach it: ${code}${code === "ECONNREFUSED" ? " (nothing listening on that port)" : ""}` };
-      }
+    // "/" answers in milliseconds and proves Byparr is there; its /health drives the solver's browser and takes
+    // about 5 s, so it only adds the version, with a long timeout, and a slow /health doesn't fail the test.
+    const headers = token ? { "X-Byparr-Token": token } : {};
+    let r, ms;
+    try {
+      r = await fetch(url + "/", { headers, signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
+      ms = Date.now() - t0;
+    } catch (err) {
+      const code = err.cause?.code || err.message;
+      return { ok: false, state: "down", ms: Date.now() - t0, message: err.name === "TimeoutError" ? `"${host}" resolved, but nothing answered on port ${port} within ${TEST_TIMEOUT_MS / 1000} s. Is Byparr running, and published on the address that name points to?` : `Can't reach it: ${code}${code === "ECONNREFUSED" ? " (nothing listening on that port)" : ""}` };
     }
-    return { ok: false, state: "down", message: "No answer" };
+    if (r.status >= 500) return { ok: false, state: "down", ms, status: r.status, message: `Answered with HTTP ${r.status}` };
+    // Once per address: the Status page re-tests every minute and shouldn't wait 5 s each time.
+    if (versionOf.url !== url) {
+      try {
+        const j = await (await fetch(url + "/health", { headers, signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) })).json();
+        versionOf.url = url; versionOf.version = j.version || j.byparr_version || null;
+      } catch {}
+    }
+    const version = versionOf.url === url ? versionOf.version : null;
+    return { ok: true, state: ms > 2000 ? "slow" : "ok", ms, status: r.status, version, message: `Answered in ${ms} ms${version ? ` · Byparr ${version}` : ""}` };
   }
 
   // A listen address the container doesn't have would leave htv unreachable (and this page with it).
