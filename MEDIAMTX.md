@@ -35,7 +35,7 @@ docker compose ps               # htv-server should be "Up (healthy)"
 3. Channels appear in groups: **Live now**, **Upcoming**, **Finished**.
 4. Refresh the playlist every few hours (TiviMate: Settings, Playlists, update interval). Channels change daily.
 
-`<HTV_TOKEN>` is in `/mnt/nvme/htv/.env`. Always use the server's **LAN IP**, not `localhost` or `htv`:
+`<HTV_TOKEN>` is in the web UI (Settings → Access, eye button). Always use the server's **LAN IP**, not `localhost` or `htv`:
 the channel URLs in the playlist are built from the address you fetched it from.
 
 ### VLC / laptop
@@ -65,11 +65,11 @@ HLS plays at `http://192.168.2.152:8888/ch_<id>/` (MediaMTX's built-in player pa
 - **WebRTC from outside needs UDP 8189 forwarded on your router** to this server. HTTPS alone is not enough, because
   the media itself flows over UDP 8189. MediaMTX advertises `htvrtc.duckdns.org` for it (`webrtcAdditionalHosts`).
 - WebRTC is off by default: set `HTV_MTX_WEBRTC=1`, `HTV_MTX_WEBRTC_ADDITIONAL_HOSTS` (and `HTV_MTX_WEBRTC_STUN` if
-  needed) in `.env` and uncomment the WebRTC ports in `docker-compose.yml`.
+  needed) in Settings → WebRTC and uncomment the WebRTC ports in `docker-compose.yml`.
 - If your public IP changes, update the three DuckDNS names (or use DuckDNS's updater).
 - `HTV_TOKEN` is checked by htv only. HLS and WebRTC on MediaMTX are open to anyone who knows a channel URL
   (the ids are 10 random-looking hex characters and only appear in the token-protected playlist). Keep the token long.
-  MediaMTX's config is generated from `HTV_TOKEN` at every start, so changing it in `.env` needs only `docker compose up -d`.
+  MediaMTX's config is generated from `HTV_TOKEN` at every start, so changing it in the web UI applies after its automatic restart.
 
 ## Endpoints
 

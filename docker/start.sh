@@ -7,22 +7,10 @@ set -euo pipefail
 # Any command given to the container (docker run … node -e …) runs instead of the stack.
 if [ "$#" -gt 0 ]; then exec "$@"; fi
 
-: "${HTV_PORT:=8787}"
-: "${HTV_MEDIAMTX:=1}"
-: "${HTV_MTX_HLS_PORT:=8888}"
-: "${HTV_MTX_FMP4_PORT:=8898}"
-: "${HTV_MTX_LOG_LEVEL:=info}"
-: "${HTV_MTX_READ_TIMEOUT:=30s}"
-: "${HTV_MTX_SEGMENT_DURATION:=2s}"
-: "${HTV_MTX_SEGMENT_COUNT:=4}"
-: "${HTV_MTX_ALLOW_ORIGIN:=*}"
-: "${HTV_MTX_ON_DEMAND_START_TIMEOUT:=30s}"
-: "${HTV_MTX_ON_DEMAND_CLOSE_AFTER:=60s}"
-: "${HTV_MTX_WEBRTC:=0}"
-: "${HTV_MTX_WEBRTC_PORT:=8889}"
-: "${HTV_MTX_WEBRTC_UDP_PORT:=8189}"
-: "${HTV_MTX_WEBRTC_ADDITIONAL_HOSTS:=}"
-: "${HTV_MTX_WEBRTC_STUN:=}"
+# Settings come from <HTV_DATA>/htv-config.json (saved by the web UI), with environment variables as
+# overrides and built-in defaults for the rest: src/config.js resolves them. Each run of the stack resolves
+# them again in a subshell, so a restart from the web UI picks up what was just saved.
+RESTART_CODE=75   # htv exits with this after "Save and restart"
 
 # "a,b" -> ['a', 'b'] (YAML list).
 yaml_list() { local IFS=, out="" x; for x in $1; do x="${x// /}"; [ -n "$x" ] && out+="${out:+, }'$x'"; done; echo "[$out]"; }
@@ -74,6 +62,9 @@ webrtc_config() { # <variant>
   fi
 }
 
+run_stack() (
+settings=$(node src/config.js --export) || exit 1
+eval "$settings"
 pids=()
 node src/server.js & pids+=($!)
 
@@ -108,11 +99,24 @@ stop() {
 }
 trap 'stop; exit 143' TERM INT
 
-# First process to exit ends the container.
+# First process to exit ends the stack.
 set +e
 wait -n "${pids[@]}"
 code=$?
 set -e
-echo "a process exited (code $code); stopping the container" >&2
 stop
-exit $(( code == 0 ? 1 : code ))
+exit "$code"
+)
+
+# tini -g signals the whole group; this shell just waits for the stack to finish stopping.
+trap 'wait "$sub" 2>/dev/null; exit 143' TERM INT
+while true; do
+  run_stack & sub=$!
+  set +e
+  wait "$sub"
+  code=$?
+  set -e
+  if [ "$code" = "$RESTART_CODE" ]; then echo "htv: restarting with the saved settings"; continue; fi
+  echo "a process exited (code $code); stopping the container" >&2
+  exit $(( code == 0 ? 1 : code ))
+done

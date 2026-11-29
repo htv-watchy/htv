@@ -11,43 +11,73 @@ A headless server that scrapes the NHL schedule on onhockey.tv and serves every 
 ## Run it
 
 On an always-on machine at home with Docker (stream hosts often block data-centre IPs). One image runs htv
-and its MediaMTX re-streamer; every setting has a built-in default, so the compose file stays short.
+and its MediaMTX re-streamer. No `.env` file: settings are made in htv's web UI and saved in the data volume.
 
-```sh
-git clone https://github.com/htv-watchy/htv.git && cd htv
-cp .env.example .env && sed -i "s/^HTV_TOKEN=.*/HTV_TOKEN=$(openssl rand -hex 32)/" .env   # then review .env
-docker compose up -d            # or --build to build this checkout
-docker compose logs -f          # `ok` / `fail` per link, `live ok …` per tune-in
+```yaml
+# docker-compose.yml (the one in this repo is the same, with comments)
+services:
+  htv:
+    image: ghcr.io/htv-watchy/htv:latest
+    container_name: htv-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"   # htv: web UI, playlists, guide, /live
+      - "8888:8888"   # MediaMTX HLS (MPEG-TS)
+      - "8898:8898"   # MediaMTX HLS (fMP4)
+    volumes:
+      - ./htv-data:/data
+    shm_size: 512m    # Chromium needs more than Docker's 64 MB default
 ```
 
-`.env` holds only what differs per machine: the token, the image, the host address and ports, public
-hostnames (`HTV_EDGE_PUBLIC`, WebRTC hosts and STUN servers) and an optional Byparr address. `.env.example`
-documents each one, plus how the Watchy clients and the reverse proxy are wired to htv.
+```sh
+docker compose up -d
+docker logs htv-server          # prints a one-time setup code
+```
 
-What an image can't set stays in `docker-compose.yml`: published ports, the data volume, `shm_size: 512m`
-(Chromium needs more than Docker's 64 MB), CPU and memory limits, restart policy, logging. The image has its
-own `HEALTHCHECK` (htv's `/health` plus both MediaMTX listeners), so compose needs none.
+Open `http://<server>:8787/` and enter the setup code. The setup wizard (Access, Network, Sources, Streaming,
+Review) creates the access token and saves everything to `htv-data/htv-config.json`; htv then restarts with
+it, which takes a few seconds. Until it is set up, htv serves only that page: feeds answer 503 and no link is
+checked. Afterwards the same address shows **Status** (htv, MediaMTX, Byparr, schedule, link checks, recent
+log) and **Settings** (every setting below, searchable). Sign in with the access token. Saving a change
+restarts htv inside the container (exit code 75, which `docker/start.sh` treats as "start again"), so
+nothing on the host has to run.
+
+What an image can't set stays in `docker-compose.yml`: published host ports and address (for example
+`"127.0.0.1:8787:8787"` behind a reverse proxy on the same host), the data volume, `shm_size`, CPU and
+memory limits, restart policy, logging. The web UI's ports are the container side: if you change one, change
+the matching `ports:` line. The image has its own `HEALTHCHECK` (htv's `/health` plus both MediaMTX
+listeners), so compose needs none.
 
 Without Docker: `npm install && npx playwright-core install chromium && node src/server.js` (MediaMTX is then
-yours to run; see MEDIAMTX.md).
+yours to run; see MEDIAMTX.md). Settings go to `./htv-data/htv-config.json`.
 
 To publish it, put a reverse proxy in front (Caddy: `reverse_proxy 127.0.0.1:8787 { flush_interval -1 }` so streams aren't buffered).
 
 ## Settings
 
-Every setting is an environment variable with a default baked into the image (`Dockerfile`). Override any of
-them in compose (`environment:` → `- HTV_TEAM=EDM`), in `.env` for the pass-through ones listed in
-`docker-compose.yml`, or with `docker run -e`. A value set to empty (`HTV_TEAM=`) counts as unset and the
-code's own fallback applies. `HTV_TOKEN` has no default and is required; secrets never go in the image.
+Each setting has a default (`src/config.js`). The web UI saves the ones you change to
+`<HTV_DATA>/htv-config.json` (mode 600: it holds the token and any secrets, so keep the volume private;
+never put it in an image). An environment variable with the same name still wins over the saved value
+(`docker run -e HTV_TEAM=EDM`, or compose `environment:`), and the web UI shows that setting as locked.
+A value set to empty (`HTV_TEAM=`) counts as unset and the code's own fallback applies.
+
+**Upgrading from a `.env` setup.** On the first start of an image with the web UI, if there is no
+`htv-config.json` yet, every `HTV_*` value the container was started with that differs from the default
+(token included) is copied into it, so the old compose with its `.env` works unchanged and nothing has to be
+re-entered. To move to the lean compose in one step instead, copy the old `.env` to `htv-data/import.env`
+before starting: its `HTV_*` values are merged into the saved settings at the next start (the old
+`HTV_HLS_HOST_PORT` becomes `HTV_EDGE_PORT`, as the old compose did) and the file is renamed
+`import.env.imported`. Values for other services in that file (a reverse proxy's `SECRET`, `HOST`, and the
+like) are ignored; keep them where those services read them.
 
 ### htv
 
 | Variable | Default | What it does |
 |---|---|---|
-| `HTV_TOKEN` | *(none, required)* | Clients send it as `?token=` or `Authorization: Bearer` |
+| `HTV_TOKEN` | *(none: set in the setup wizard)* | Clients send it as `?token=` or `Authorization: Bearer`. Also signs you in to the web UI |
 | `HTV_PORT` | `8787` | Port htv listens on inside the container |
 | `HTV_HOST` | `0.0.0.0` | Address htv listens on |
-| `HTV_DATA` | `/data` | Caches: schedule, ad-block filters, link scores, `browser-hosts.json`, optional `byparr.json` |
+| `HTV_DATA` | `/data` | The settings file and caches (set by the image, not editable in the web UI): schedule, ad-block filters, link scores, `browser-hosts.json`, optional `byparr.json` |
 | `HTV_LOGOS` | `<data>/logos` | Folder of `AWAY_vs_HOME.png` thumbnails |
 | `HTV_TEAM` | *(empty: every team)* | Serve only this NHL team (tricode, e.g. `EDM`) |
 | `HTV_CONCURRENCY` | `2` | Links checked at once |
@@ -74,7 +104,7 @@ code's own fallback applies. `HTV_TOKEN` has no default and is required; secrets
 | `HTV_CONDENSE` | `broadcaster` | Channel list shape: `broadcaster` = one channel per game and English/French broadcaster, mirrors merged; `1` = one home, away and French channel per game; `0` = every raw feed. `?all=1` on a list URL gives the raw list. Ids change with the shape, so refresh Jellyfin / IPTV apps after switching |
 | `HTV_MIN_SCORE` | `0.35` | `broadcaster` mode: mirrors scoring below this (0..1) are hidden; a side left with nothing keeps its best broadcaster and re-pings it |
 | `HTV_EDGE_PUBLIC` | *(empty)* | `"<hostname>=<public MediaMTX URL>"`, comma-separated: what `/api/m3u-edge` hands a client that reached htv on that name |
-| `HTV_EDGE_PORT` | `8888` | Port in LAN edge-playlist URLs (`http://<host>:<port>/ch_<id>/…`); compose sets it to `HTV_HLS_HOST_PORT` |
+| `HTV_EDGE_PORT` | `8888` | Port in LAN edge-playlist URLs (`http://<host>:<port>/ch_<id>/…`): the host port MediaMTX HLS is published on |
 | `HTV_LIVE_SHARE_MS` | `1500` | Concurrent `/live` polls of one channel within this window share one upstream fetch |
 | `HTV_BYPARR_URL` | `http://192.168.2.152:8193` | Byparr / FlareSolverr-style captcha solver, used as a fallback for schedule, NHL API and link pages and for SportSurge. Set empty to use `<data>/byparr.json` or run without |
 | `HTV_BYPARR_TOKEN` | *(empty)* | Sent as `X-Byparr-Token` |
@@ -86,7 +116,7 @@ code's own fallback applies. `HTV_TOKEN` has no default and is required; secrets
 
 ### Bundled MediaMTX (1.15.0, pinned)
 
-`docker/start.sh` writes two MediaMTX configs at start, from the variables below plus `HTV_TOKEN` (so the token
+`docker/start.sh` writes two MediaMTX configs at start, from the settings below plus `HTV_TOKEN` (so the token
 is never in the image), and runs both next to htv. If htv or either MediaMTX process exits, the others are
 stopped and the container exits non-zero, so `restart: unless-stopped` brings the whole set back.
 
@@ -135,7 +165,8 @@ Put `AWAY_vs_HOME.png` files (NHL tricodes, e.g. `CHI_vs_BUF.png`, 16:9) in the 
 
 | Endpoint | |
 |---|---|
-| `GET /health` | `{ ok, version }`, no token |
+| `GET /health` | `{ ok, version, setUp }`, no token |
+| `GET /`, `/setup`, `/status`, `/settings` | the web UI; `/admin/api/*` is its API (session cookie from the setup code or the token) |
 | `GET /api/streams` | the scraped schedule plus `checks: { link: { status, at } }` |
 | `GET /api/summary` | flat numbers for dashboards (e.g. a Homepage customapi widget) |
 | `GET /api/channels` | per-channel health for the website (status, playable, mirrors, alternates); no mirror URLs |

@@ -1,10 +1,12 @@
 // htv server: scrapes onhockey.tv, checks every NHL link with headless Chromium around the
 // clock, and serves the results as a Jellyfin Live TV tuner (M3U + XMLTV, one channel per
-// feed of each game) plus the stream proxy those channels play through. No web pages.
+// feed of each game) plus the stream proxy those channels play through, and a small web UI for setup,
+// settings and status (src/admin.js, src/ui/).
 //
 //   node src/server.js        (in Docker: see Dockerfile / docker-compose.yml)
 //
-// Environment:
+// Settings: <HTV_DATA>/htv-config.json, saved by the web UI, with environment variables as overrides
+// (src/config.js has the full list and defaults). The main ones:
 //   HTV_PORT         port to listen on (default 8787)
 //   HTV_HOST         address to bind (default 0.0.0.0)
 //   HTV_TOKEN        if set, requests need "Authorization: Bearer <token>" or ?token=<token>
@@ -28,6 +30,15 @@
 //   HTV_BROWSER_PAGES         open pages that fetch for browser-only stream hosts, most (default 3)
 //   HTV_BROWSER_PAGE_IDLE_SEC close such a page after this long unused (default 60)
 
+// Settings first: every other module reads process.env when it loads.
+const config = require("./config");
+{
+  const copied = config.migrate(), imported = config.importEnvFile();
+  if (copied?.length) console.log(`saved ${copied.length} settings from the environment to ${config.file()}`);
+  if (imported) console.log(`imported ${imported.length} settings from import.env`);
+}
+config.apply();
+
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
@@ -40,6 +51,7 @@ const checker = require("./checker");
 const proxy = require("./proxy");
 const stats = require("./stats");
 const livetv = require("./livetv");
+const { createAdmin } = require("./admin");
 
 const PORT = +(process.env.HTV_PORT || 8787);
 const HOST = process.env.HTV_HOST || "0.0.0.0";
@@ -85,6 +97,7 @@ const streamsFile = () => path.join(DATA, "streams.json");
 // The scrape is the only periodic network work when no game is near, so it slows down then: every
 // REFRESH_MS from 3 h before a game until it ends, else every HTV_IDLE_REFRESH_MIN.
 const IDLE_REFRESH_MS = +(process.env.HTV_IDLE_REFRESH_MIN || 30) * 60 * 1000;
+let refreshTimer = null, nextScrapeAt = null;
 async function refresh() {
   try {
     state.data = await scraper.scrape(streamsFile());
@@ -100,7 +113,10 @@ async function refresh() {
   await schedule().catch(err => log("schedule failed:", err.message || err));
   log(`schedule: ${state.data?.streams?.length ?? 0} links, ${engine.nhlLinks(state.data).length} NHL`);
   const near = livetv.hotLinks(state.data, { cfg: { ...cfg, leadMs: 3 * 60 * 60 * 1000 }, labels: lastLabels, ended, demanded: g => isDemanded(g) }).size > 0;
-  setTimeout(refresh, state.error || near ? REFRESH_MS : IDLE_REFRESH_MS).unref?.();
+  const wait = state.error || near ? REFRESH_MS : IDLE_REFRESH_MS;
+  nextScrapeAt = Date.now() + wait;
+  refreshTimer = setTimeout(refresh, wait);
+  refreshTimer.unref?.();
 }
 
 let lastHot = -1;
@@ -152,7 +168,7 @@ function dropFinished(games, labels, now) {
 }
 
 function authorized(req, url) {
-  if (!TOKEN) return true;
+  if (!TOKEN) return false; // not set up yet: nothing is served until the setup page has saved a token
   const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   return bearer === TOKEN || url.searchParams.get("token") === TOKEN;
 }
@@ -574,15 +590,30 @@ async function resolveLive(id, game, res) {
 
 /* ---------------- HTTP ---------------- */
 
+// What the web UI's Status page shows besides its own MediaMTX and Byparr checks.
+async function adminStatus() {
+  const [s, ch] = await Promise.all([summary(), channelsJson(null).catch(() => ({ channels: [] }))]);
+  const sportsurge = new Set((state.data?.streams || []).filter(r => /sportsurge/i.test(r.link || "")).map(r => r.game)).size;
+  return {
+    server: { ...s, port: PORT, concurrency: +(process.env.HTV_CONCURRENCY || 2), viewers: current.size, nextScrapeAt: nextScrapeAt ? new Date(nextScrapeAt).toISOString() : null },
+    schedule: { games: new Set(engine.nhlLinks(state.data).map(l => (state.data.streams.find(r => r.link === l) || {}).game)).size, sportsurgeGames: sportsurge, channels: ch.channels.length },
+    channels: ch.channels,
+  };
+}
+
+let admin = null;
 function startHttp() {
+  admin = createAdmin({ version: VERSION, token: TOKEN, status: adminStatus, checkNow: () => { clearTimeout(refreshTimer); refresh(); } });
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
+    if (url.pathname === "/health") return sendJson(res, 200, { ok: true, version: VERSION, setUp: !!TOKEN });
+    if (admin.handle(req, res, url)) return;
     if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
-    if (url.pathname === "/health") return sendJson(res, 200, { ok: true, version: VERSION });
     if (url.pathname.startsWith("/logo/")) return serveLogo(res, url.pathname.slice(6));
     if (url.pathname.startsWith("/s/")) {
       return serveStream(req, res, url).catch(err => { log("stream error:", err.message); res.destroy(); });
     }
+    if (!TOKEN) return sendJson(res, 503, { error: "htv is not set up yet: open this server's address in a browser" });
     if (!authorized(req, url)) return sendJson(res, 401, { error: "unauthorized" });
     if (url.pathname === "/api/streams") {
       return sendJson(res, 200, {
@@ -610,6 +641,8 @@ function startHttp() {
 }
 
 (async () => {
+  // Not set up yet: serve only the setup page. Nothing is scraped or checked until there is a token.
+  if (!TOKEN) return startHttp();
   checker.setConcurrency(+(process.env.HTV_CONCURRENCY || 2));
   checker.onStatusChange((link, status) => { if (status !== "checking") log(`${status.padEnd(4)} ${link}`); });
   checker.onBackoff((link, fails, min) => log(fails
