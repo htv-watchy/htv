@@ -201,6 +201,8 @@ function urlError(v) {
   if (!/^https?:$/.test(u.protocol)) return "must be http:// or https://";
   const host = u.hostname.replace(/^\[|\]$/g, "");
   if (!host) return "needs a host name or IP";
+  // Without a port, http:// means port 80, where Byparr never listens (it uses 8191; the Zimaboard publishes 8193).
+  if (u.protocol === "http:" && !u.port) return "add Byparr's port, such as zimaboard:8193";
   if (!host.includes(":") && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i.test(host)) return "the host name has characters a DNS name can't have";
   return null;
 }
