@@ -362,11 +362,12 @@ async function channelsJson(req) {
       lastCheckAt: lastCheck ? new Date(lastCheck).toISOString() : null,
     };
   });
-  // Other channels for the same game, best first, so a player can offer or switch to one.
+  // Other channels for the same game in failover order (same side first, then best first), so a player
+  // that switches to the first playable one keeps a home viewer on a home feed (livetv.failoverOrder).
   const rank = { ok: 0, unstable: 1, unchecked: 2, down: 3 };
   for (const c of channels) {
-    c.alternates = channels.filter(o => o.gameId === c.gameId && o.id !== c.id)
-      .sort((a, b) => rank[a.status] - rank[b.status] || b.score - a.score).map(o => o.id);
+    const others = channels.filter(o => o.gameId === c.gameId && o.id !== c.id);
+    c.alternates = livetv.failoverOrder(c, others, (a, b) => rank[a.status] - rank[b.status] || b.score - a.score).map(o => o.id);
   }
   const s = await summary();
   return {
@@ -539,10 +540,22 @@ async function live(req, res, url) {
   res.end(r);
 }
 
+// When every mirror of a channel is down, the mirrors of the game's other broadcasts it may switch to:
+// channel by channel in livetv.failoverOrder (same side, then best first), each channel's mirrors best first.
+// Raw per-broadcaster channels, so a home channel can also use home broadcasters the list hides.
+function fallbackLinks(game) {
+  const own = new Set(game.links);
+  const best = c => Math.max(0, ...c.links.map(checker.score));
+  const others = livetv.games(state.data, checker.statuses(), checker.score).filter(c => c.gameId === game.gameId && c.links.some(l => !own.has(l)));
+  const ordered = livetv.failoverOrder(game, others, (a, b) => best(b) - best(a));
+  return [...new Set(ordered.flatMap(c => c.links))].filter(l => !own.has(l));
+}
+const channelOf = link => (state.data?.streams || []).find(r => r.link === link)?.channel || "another broadcast";
+
 // The playlist for channel `id` right now (renumbered), or null: the mirror already playing, else a
 // failover. `res` is the poll that triggered it; if that client hangs up, pending extractions are dropped.
 async function resolveLive(id, game, res) {
-  let text = null, entry = current.get(id), switched = false, refreshed = false;
+  let text = null, entry = current.get(id), switched = false, refreshed = false, borrowed = false;
   if (entry) {
     let stalled = false;
     text = entry.stale ? null : await livePlaylist(entry.capture).catch(() => null);
@@ -582,9 +595,23 @@ async function resolveLive(id, game, res) {
       const capture = await firstWorking(links, res);
       if (!res.destroyed && capture) await adopt(links.find(l => checker.recentCapture(l)?.id === capture.id) || links[0], capture);
     }
+    // Nothing of this channel works: borrow from the game's other broadcasts, same side first.
+    if (!text && !res.destroyed) {
+      const links = fallbackLinks(game).filter(l => !tried.has(l));
+      for (const link of links) {
+        const capture = checker.recentCapture(link);
+        if (capture && proxy.hasContext(capture.id) && await adopt(link, capture)) { borrowed = true; break; }
+      }
+      if (!text) {
+        const statuses = checker.statuses();
+        const next = links.filter(l => !tried.has(l) && statuses[l] !== "fail" && checker.mayTry(l, true)).slice(0, 3);
+        const capture = next.length ? await firstWorking(next, res) : null;
+        if (!res.destroyed && capture && await adopt(next.find(l => checker.recentCapture(l)?.id === capture.id) || next[0], capture)) borrowed = true;
+      }
+    }
   }
   if (res.destroyed) return null;
-  log(`live ${text ? "ok  " : "fail"} ${game.name} · ${game.channel}${refreshed && text ? " (refreshed)" : switched && text ? " (switched mirror)" : ""}`);
+  log(`live ${text ? "ok  " : "fail"} ${game.name} · ${game.channel}${refreshed && text ? " (refreshed)" : borrowed && text ? ` (switched to ${channelOf(entry.link)})` : switched && text ? " (switched mirror)" : ""}`);
   return text ? renumber(entry, text, switched) : null;
 }
 

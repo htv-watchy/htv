@@ -184,6 +184,27 @@ function condenseByBroadcaster(data, statuses = {}, score = () => 0.5, { filter 
   return out;
 }
 
+// ---- Failover order: which other channel of the same game a failed one switches to ----
+//
+// A viewer on the home feed should stay on a home feed, and likewise for away. So when every mirror of a
+// channel is down, the other channels of its game are tried in this order: the same side first (a
+// national feed covers both sides; French stays French), the same language before others within it; then,
+// with nothing left on that side, every other channel of the game, best first. A game with a single
+// broadcast (some Canada-only games) just takes whatever else works. Twins: watchy-web `failoverOrder`
+// in src/lib/games.ts. `better(a, b)` is the usual best-first comparator (score, health).
+const SIDES_OF = { home: ["home"], away: ["away"], national: ["home", "away"], french: ["french"] };
+const roleKey = c => c.role || roleOf(c);
+const sidesOf = c => SIDES_OF[roleKey(c)] || [];
+const langOf = c => (roleKey(c) === "french" ? "fr" : roleKey(c) === "national" || (c.feed !== undefined ? isEnglish(c) : roleKey(c) !== "foreign") ? "en" : "xx");
+function sameSide(a, b) {
+  const x = sidesOf(a), y = sidesOf(b);
+  return x.some(s => y.includes(s));
+}
+function failoverOrder(cur, others, better) {
+  const tier = o => (sameSide(cur, o) ? (langOf(o) === langOf(cur) ? 0 : 1) : 2);
+  return [...others].sort((a, b) => tier(a) - tier(b) || better(a, b));
+}
+
 // "CGY @ EDM · SN West" from the NHL API, else onhockey's own name. A feed other than
 // the home one is named too ("KONG (away feed)").
 const channelSuffix = g => (g.channel ? ` · ${g.channel}${/^home/i.test(g.feed || "") ? "" : ` (${g.feed})`}` : "");
@@ -305,4 +326,4 @@ function stalled(entry, text, now = Date.now(), minMs = 12000) {
   return now - entry.advancedAt > Math.max(minMs, 2.5 * target * 1000);
 }
 
-module.exports = { channelName, groupOf, startTime, games, condense, condenseByBroadcaster, roleOf, isEnglish, m3u, xmltv, hotLinks, stalled, settings, endTime, phase, listed, isFinal };
+module.exports = { failoverOrder, sameSide, channelName, groupOf, startTime, games, condense, condenseByBroadcaster, roleOf, isEnglish, m3u, xmltv, hotLinks, stalled, settings, endTime, phase, listed, isFinal };
