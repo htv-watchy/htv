@@ -1,8 +1,14 @@
 # htv
 
-A headless server that scrapes the NHL schedule on onhockey.tv and serves every game to **Jellyfin Live TV** as an M3U tuner plus an XMLTV guide.
+A headless server you run at home that finds each day's NHL games, checks every stream link and serves the
+working ones as an IPTV playlist and TV guide: for **Jellyfin Live TV**, IPTV apps such as TiviMate and VLC,
+and the [Watchy](https://github.com/htv-watchy) apps. One Docker image, set up from a web page.
 
-- **Scraper:** fetches onhockey.tv's schedule every 5 minutes. Only NHL / NHL Preseason links are used.
+📖 Docs: **[Run htv](https://htv.zuxi.me/server/htv/)** and [Jellyfin and IPTV apps](https://htv.zuxi.me/server/clients/) on htv.zuxi.me.
+
+## What it does
+
+- **Scraper:** fetches the schedule from onhockey.tv (and SportSurge) every 5 minutes. Only NHL / NHL Preseason links are used.
 - **Link checker:** loads each embed in headless Chromium (Playwright, ads and popups blocked), captures the HLS playlist behind it and confirms it loads. Games on or near the air are rechecked every 3 minutes, the rest every 10.
 - **Channels:** one Jellyfin channel per feed/channel of each game (`CHI @ BUF · SN+`, `CHI @ BUF · ESPN+ (away feed)`). A channel is a set of mirrors; the server plays a working one and swaps to another between two playlist polls if it dies, so the player doesn't notice.
 - **Guide:** XMLTV with a "starting soon" block before each game, titles that include the channel, and optional matchup thumbnails.
@@ -106,7 +112,7 @@ like) are ignored; keep them where those services read them.
 | `HTV_EDGE_PUBLIC` | *(empty)* | `"<hostname>=<public MediaMTX URL>"`, comma-separated: what `/api/m3u-edge` hands a client that reached htv on that name |
 | `HTV_EDGE_PORT` | `8888` | Port in LAN edge-playlist URLs (`http://<host>:<port>/ch_<id>/…`): the host port MediaMTX HLS is published on |
 | `HTV_LIVE_SHARE_MS` | `1500` | Concurrent `/live` polls of one channel within this window share one upstream fetch |
-| `HTV_BYPARR_URL` | `http://192.168.2.152:8193` | Byparr / FlareSolverr-style captcha solver (IP, Docker name or Tailscale name, `http://` optional: see Tailscale names below), used as a fallback for schedule, NHL API and link pages and for SportSurge. Set empty to use `<data>/byparr.json` or run without |
+| `HTV_BYPARR_URL` | *(a LAN address: set your own)* | Byparr / FlareSolverr-style captcha solver (IP, Docker name or Tailscale name, `http://` optional: see Tailscale names below), used as a fallback for schedule, NHL API and link pages and for SportSurge. Set empty to use `<data>/byparr.json` or run without |
 | `HTV_BYPARR_TOKEN` | *(empty)* | Sent as `X-Byparr-Token` |
 | `HTV_BYPARR_TIMEOUT_SEC` | `60` | Per solve |
 | `HTV_BYPARR_CONCURRENCY` | `1` | Solves at once |
@@ -117,7 +123,7 @@ like) are ignored; keep them where those services read them.
 ### Tailscale names (MagicDNS) for Byparr
 
 Byparr's address can be a Tailscale MagicDNS name instead of an IP: the full name
-(`zimaboard.tail1234.ts.net:8193`) or the short one (`zimaboard:8193`). `http://` is added if you leave it
+(`byparr-box.tail1234.ts.net:8193`) or the short one (`byparr-box:8193`). `http://` is added if you leave it
 out. htv resolves the name inside the container, so the container has to use a resolver that knows the
 tailnet. **Test** next to the address (setup wizard and Settings → Sources) checks exactly that, and says
 "Can't resolve …" when it can't; the Status page and the log (`can't resolve <name>`) say the same.
@@ -129,14 +135,14 @@ tailnet. **Test** next to the address (setup wizard and Settings → Sources) ch
       dns: [100.100.100.100, 192.168.5.1]   # second: your usual resolver (192.168.5.1 under Colima; the router or 1.1.1.1 on Linux)
       dns_search: [tail1234.ts.net]         # your tailnet's suffix (tailscale status --json | jq -r .MagicDNSSuffix); needed for short names
   ```
-- **Linux host running Tailscale (the Pi, the Zimaboard).** If the host's `/etc/resolv.conf` lists
+- **Linux host running Tailscale (a Raspberry Pi, a mini PC).** If the host's `/etc/resolv.conf` lists
   `100.100.100.100` (Tailscale manages DNS itself), Docker passes it and the search domain on and nothing
   else is needed. If the host uses systemd-resolved (`nameserver 127.0.0.53`), add the lines above.
 - **macOS with Colima.** Colima's resolver (`192.168.5.1`, which asks macOS) passes MagicDNS names on only
   some of the time, and short names never: add the lines above.
 - **Byparr must listen on its Tailscale address.** A name that resolves to the `100.x` address still gets
   "connection refused" if Byparr is published only on the LAN address (for example
-  `192.168.2.152:8193:8191` in its compose). Publish it on `0.0.0.0` or on the Tailscale IP as well.
+  `192.168.1.50:8193:8191` in its compose). Publish it on `0.0.0.0` or on the Tailscale IP as well.
 - **Byparr in the same compose project** (profile `byparr`): no Tailscale needed, use `http://byparr:8191`.
 
 ### Bundled MediaMTX (1.15.0, pinned)
