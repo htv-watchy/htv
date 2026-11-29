@@ -188,20 +188,38 @@ function condenseByBroadcaster(data, statuses = {}, score = () => 0.5, { filter 
 //
 // A viewer on the home feed should stay on a home feed, and likewise for away. So when every mirror of a
 // channel is down, the other channels of its game are tried in this order: the same side first (a
-// national feed covers both sides; French stays French), the same language before others within it; then,
+// national feed covers both sides), the same language before others within it; then,
 // with nothing left on that side, every other channel of the game, best first. A game with a single
 // broadcast (some Canada-only games) just takes whatever else works. Twins: watchy-web `failoverOrder`
 // in src/lib/games.ts. `better(a, b)` is the usual best-first comparator (score, health).
-const SIDES_OF = { home: ["home"], away: ["away"], national: ["home", "away"], french: ["french"] };
+// A side is the team whose broadcast it is: the role says it for home/away/national, and a French or other
+// language channel says it in its feed column ("home feed") when it says it at all. Language is "en" unless
+// the channel is French, a language feed, or a home/away broadcaster not recognised as English (Viaplay).
 const roleKey = c => c.role || roleOf(c);
-const sidesOf = c => SIDES_OF[roleKey(c)] || [];
-const langOf = c => (roleKey(c) === "french" ? "fr" : roleKey(c) === "national" || (c.feed !== undefined ? isEnglish(c) : roleKey(c) !== "foreign") ? "en" : "xx");
+function sidesOf(c) {
+  const r = roleKey(c), feed = (c.feed || "").trim();
+  if (r === "home" || r === "away") return [r];
+  if (r === "national") return ["home", "away"];
+  return /^home\b/i.test(feed) ? ["home"] : /^away\b/i.test(feed) ? ["away"] : [];
+}
+function langOf(c) {
+  const r = roleKey(c), feed = (c.feed || "").trim();
+  if (r === "french" || FRENCH_FEED.test(feed)) return "fr";
+  if (r === "foreign" || isLanguageFeed(feed)) return feed.toLowerCase() || "xx";
+  if ((r === "home" || r === "away") && c.channel !== undefined && !ENGLISH_CHANNEL.test(c.channel || "")) return "xx";
+  return "en";
+}
 function sameSide(a, b) {
   const x = sidesOf(a), y = sidesOf(b);
   return x.some(s => y.includes(s));
 }
 function failoverOrder(cur, others, better) {
-  const tier = o => (sameSide(cur, o) ? (langOf(o) === langOf(cur) ? 0 : 1) : 2);
+  const sided = sidesOf(cur).length > 0;
+  const tier = o => {
+    const lang = langOf(o) === langOf(cur);
+    if (sided) return sameSide(cur, o) ? (lang ? 0 : 1) : 2;
+    return lang ? 0 : 2; // no side to keep (a "french" or "czech" feed): keep the language, else the best
+  };
   return [...others].sort((a, b) => tier(a) - tier(b) || better(a, b));
 }
 

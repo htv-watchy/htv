@@ -365,9 +365,12 @@ async function channelsJson(req) {
   // Other channels for the same game in failover order (same side first, then best first), so a player
   // that switches to the first playable one keeps a home viewer on a home feed (livetv.failoverOrder).
   const rank = { ok: 0, unstable: 1, unchecked: 2, down: 3 };
-  for (const c of channels) {
-    const others = channels.filter(o => o.gameId === c.gameId && o.id !== c.id);
-    c.alternates = livetv.failoverOrder(c, others, (a, b) => rank[a.status] - rank[b.status] || b.score - a.score).map(o => o.id);
+  const byId = new Map(channels.map(c => [c.id, c]));
+  for (const g of shown) {
+    const c = byId.get(g.id);
+    const others = shown.filter(o => o.gameId === g.gameId && o.id !== g.id);
+    const better = (a, b) => { const x = byId.get(a.id), y = byId.get(b.id); return rank[x.status] - rank[y.status] || y.score - x.score; };
+    c.alternates = livetv.failoverOrder(g, others, better).map(o => o.id);
   }
   const s = await summary();
   return {
