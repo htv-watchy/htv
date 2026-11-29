@@ -1,0 +1,67 @@
+name: Create tag
+
+# Cloud sessions can't push git tags, so tags are created here through the
+# GitHub API. Run it from the Actions tab or with:
+#   gh api -X POST repos/<owner>/<repo>/actions/workflows/create-tag.yml/dispatches \
+#     -f ref=main -f 'inputs[tag]=<name>' -f 'inputs[target]=<sha-or-ref>' -f 'inputs[message]=<optional>'
+# It never moves or overwrites an existing tag.
+# Note: a tag made with GITHUB_TOKEN does not trigger other workflows (e.g. on: push: tags).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag name (e.g. v1.2.3)
+        required: true
+        type: string
+      target:
+        description: Commit SHA (full or short), branch or tag to point at
+        required: true
+        type: string
+      message:
+        description: Optional message. When set, an annotated tag is created; otherwise a lightweight tag
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: create-tag-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          set -euo pipefail
+          git check-ref-format "refs/tags/$TAG" || { echo "::error::Invalid tag name: $TAG"; exit 1; }
+
+          if gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            existing=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)
+            echo "::error::Tag $TAG already exists ($existing). Refusing to overwrite it."
+            exit 1
+          fi
+
+          sha=$(gh api "repos/$REPO/commits/$TARGET" --jq .sha) || { echo "::error::Can't resolve $TARGET to a commit"; exit 1; }
+          echo "Resolved $TARGET -> $sha"
+
+          if [ -n "$MESSAGE" ]; then
+            obj=$(gh api -X POST "repos/$REPO/git/tags" \
+              -f tag="$TAG" -f message="$MESSAGE" -f object="$sha" -f type=commit --jq .sha)
+            echo "Annotated tag object $obj"
+          else
+            obj="$sha"
+          fi
+
+          gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$obj" >/dev/null
+          echo "Created tag $TAG at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
