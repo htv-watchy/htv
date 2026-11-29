@@ -29,9 +29,9 @@ docker compose ps               # htv-server should be "Up (healthy)"
 ### TiviMate (Android TV / Fire TV)
 
 1. Add playlist, type **M3U playlist**, URL:
-   `http://192.168.2.152:8787/api/m3u-edge?token=<HTV_TOKEN>`
+   `http://<server>:8787/api/m3u-edge?token=<HTV_TOKEN>`
 2. When asked for an EPG, use the XMLTV URL:
-   `http://192.168.2.152:8787/api/xmltv?token=<HTV_TOKEN>`
+   `http://<server>:8787/api/xmltv?token=<HTV_TOKEN>`
 3. Channels appear in groups: **Live now**, **Upcoming**, **Finished**.
 4. Refresh the playlist every few hours (TiviMate: Settings, Playlists, update interval). Channels change daily.
 
@@ -40,13 +40,13 @@ the channel URLs in the playlist are built from the address you fetched it from.
 
 ### VLC / laptop
 
-Open a network stream: `http://192.168.2.152:8888/ch_<id>/index.m3u8`. Find ids in the playlist
+Open a network stream: `http://<server>:8888/ch_<id>/index.m3u8`. Find ids in the playlist
 (`/api/m3u-edge`) or from the log. Or open the whole playlist file in VLC.
 
 ### Browser
 
-HLS plays at `http://192.168.2.152:8888/ch_<id>/` (MediaMTX's built-in player page). Sub-second WebRTC:
-`http://192.168.2.152:8889/ch_<id>/`. WebRTC needs Opus audio, so a channel with AAC audio may be silent there.
+HLS plays at `http://<server>:8888/ch_<id>/` (MediaMTX's built-in player page). Sub-second WebRTC:
+`http://<server>:8889/ch_<id>/`. WebRTC needs Opus audio, so a channel with AAC audio may be silent there.
 
 ## Public addresses (DuckDNS + Caddy)
 
