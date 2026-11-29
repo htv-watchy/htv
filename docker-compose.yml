@@ -22,6 +22,10 @@ services:
     volumes:
       - ./htv-data:/data   # settings file + caches (schedule, ad-block filters, link scores)
       # - ./logos:/data/logos:ro   # optional AWAY_vs_HOME.png thumbnails
+    # Byparr by its Tailscale MagicDNS name, when the host's resolver doesn't pass the tailnet on
+    # (README.md → Tailscale names):
+    # dns: [100.100.100.100, 192.168.5.1]   # Tailscale first, your usual resolver second
+    # dns_search: [tail1234.ts.net]
     # Optional: an environment variable overrides the saved setting and locks it in the web UI.
     # environment:
     #   - HTV_TEAM=EDM

@@ -99,6 +99,19 @@ async function loadSettings() {
 const val = k => (S.values[k] ?? S.by[k]?.value ?? "");
 const dirtyKeys = () => Object.keys(S.values).filter(k => S.values[k] !== S.orig[k]);
 function setVal(k, v) { S.values[k] = v; delete S.errors[k]; onChange(); }
+// Typing must not re-render: a re-render replaces the input and the cursor leaves it after one character.
+// So a keystroke updates the state (and the save bar) and clears the field's error in place.
+function typed(k, v, el) {
+  S.values[k] = v;
+  if (S.errors[k]) {
+    delete S.errors[k];
+    const f = el.closest(".field");
+    f?.querySelectorAll(".bad").forEach(x => x.classList.remove("bad"));
+    const err = f?.querySelector(".err");
+    if (err) { const hint = S.by[k]?.hint; hint ? err.replaceWith(h("div.hint", {}, hint)) : err.remove(); }
+  }
+  onChange(false);
+}
 let onChange = () => {};
 
 /* ---------------- fields ---------------- */
@@ -124,7 +137,9 @@ function field(key, opts = {}) {
     box.append(sel, icon("caret-down", 20, "dim"));
   } else {
     box.append(h("input", { value: val(key), placeholder: opts.placeholder || (s.default ? `Default: ${s.default}` : ""), disabled: ro, inputMode: s.type === "number" ? "decimal" : null, spellcheck: false, autocomplete: "off", "aria-label": s.label,
-      oninput: e => setVal(key, e.target.value) }));
+      oninput: e => typed(key, e.target.value, e.target),
+      // An address typed as host:port gets its http:// when the field is left, as the server would save it.
+      onchange: key === "HTV_BYPARR_URL" ? e => { const n = normUrl(e.target.value); if (n !== e.target.value) { e.target.value = n; typed(key, n, e.target); } } : null }));
   }
   return h("div.field", {}, head(s), box, hintEl(s, opts.hint ?? s.hint));
 }
@@ -136,7 +151,7 @@ function secretField(key, opts = {}) {
   const box = h("div.input" + (ro ? ".ro" : "") + (S.errors[key] ? ".bad" : ""));
   const shown = S.revealed[key];
   if (editing) {
-    box.append(h("input", { type: shown ? "text" : "password", value: S.values[key], spellcheck: false, autocomplete: "new-password", "aria-label": s.label, oninput: e => setVal(key, e.target.value) }));
+    box.append(h("input", { type: shown ? "text" : "password", value: S.values[key], spellcheck: false, autocomplete: "new-password", "aria-label": s.label, oninput: e => typed(key, e.target.value, e.target) }));
   } else {
     box.append(h("span.masked", { title: s.isSet ? "Hidden" : "Not set" }, shown != null ? h("span", { style: "letter-spacing:0" }, shown || "(not set)") : s.isSet ? "••••••••••••••••••••••••" : h("span.faint", { style: "letter-spacing:0" }, "Not set")));
   }
@@ -181,15 +196,15 @@ function scoreField(key) {
 function edgeField(key) {
   const s = S.by[key];
   const rows = val(key) ? val(key).split(",").map(e => { const i = e.indexOf("="); return [e.slice(0, i), e.slice(i + 1)]; }) : [];
-  const save = () => setVal(key, rows.filter(([a, b]) => a || b).map(([a, b]) => `${a.trim()}=${b.trim()}`).join(","));
+  const save = el => typed(key, rows.filter(([a, b]) => a || b).map(([a, b]) => `${a.trim()}=${b.trim()}`).join(","), el);
   const shown = S.revealed[key];
   const table = h("div.edge-table", {},
     h("div.er", {}, h("span.overline.faint", {}, "Host name"), h("span.overline.faint", {}, "Public HLS URL"),
       h("button.icon-btn", { type: "button", title: shown ? "Hide URLs" : "Show URLs", onclick: () => { S.revealed[key] = !shown; rerender(); } }, icon(shown ? "eye-slash" : "eye"))),
     rows.map((r, i) => h("div.er", {},
-      h("input", { value: r[0], placeholder: "tv.example.com", disabled: s.ro, "aria-label": "Host name", oninput: e => { r[0] = e.target.value; save(); } }),
-      h("input", { type: shown ? "text" : "password", value: r[1], placeholder: "https://tv.example.com/<secret>", disabled: s.ro, autocomplete: "off", "aria-label": "Public HLS URL", oninput: e => { r[1] = e.target.value; save(); } }),
-      h("button.icon-btn", { type: "button", title: "Remove", disabled: s.ro, onclick: () => { rows.splice(i, 1); save(); rerender(); } }, icon("x")))),
+      h("input", { value: r[0], placeholder: "tv.example.com", disabled: s.ro, "aria-label": "Host name", oninput: e => { r[0] = e.target.value; save(e.target); } }),
+      h("input", { type: shown ? "text" : "password", value: r[1], placeholder: "https://tv.example.com/<secret>", disabled: s.ro, autocomplete: "off", "aria-label": "Public HLS URL", oninput: e => { r[1] = e.target.value; save(e.target); } }),
+      h("button.icon-btn", { type: "button", title: "Remove", disabled: s.ro, onclick: e => { rows.splice(i, 1); save(e.currentTarget); rerender(); } }, icon("x")))),
     !rows.length && h("div.er", {}, h("span.dim", {}, "No public address: every client gets LAN links."), h("span"), h("span")));
   return h("div.field", {}, head(s), table,
     !s.ro && h("div", {}, btn("ghost", "Add host", "plus", () => { rows.push(["", ""]); S.values[key] = rows.map(r => r.join("=")).join(","); rerender(); })),
@@ -249,7 +264,7 @@ function wizard() {
             step < 5 ? btn("primary", "Continue", "arrow-right", next) : btn("primary", "Save and start htv", "check", finish)))));
     window.scrollTo(0, y);
   };
-  const STEP_KEYS = { 1: ["HTV_TOKEN", "HTV_HOST"], 2: ["HTV_PORT", "HTV_MTX_HLS_PORT", "HTV_MTX_FMP4_PORT", "HTV_EDGE_PUBLIC", "HTV_EDGE_PORT"], 3: ["HTV_BYPARR_URL", "HTV_TEAM", "HTV_CONDENSE", "HTV_MIN_SCORE"], 4: ["HTV_MTX_SEGMENT_DURATION", "HTV_MTX_SEGMENT_COUNT", "HTV_LOGOS"] };
+  const STEP_KEYS = { 1: ["HTV_TOKEN"], 2: ["HTV_PORT", "HTV_MTX_HLS_PORT", "HTV_MTX_FMP4_PORT", "HTV_EDGE_PUBLIC", "HTV_EDGE_PORT"], 3: ["HTV_BYPARR_URL", "HTV_TEAM", "HTV_CONDENSE", "HTV_MIN_SCORE"], 4: ["HTV_MTX_SEGMENT_DURATION", "HTV_MTX_SEGMENT_COUNT", "HTV_LOGOS"] };
   function next() {
     // Check this step's values locally before moving on; the server checks everything again on save.
     for (const k of STEP_KEYS[step] || []) { const e = check(k); if (e) S.errors[k] = e; }
@@ -274,6 +289,16 @@ function wizard() {
   render();
 }
 
+// Same rules as config.normalizeUrl / urlError on the server.
+const normUrl = v => { v = String(v ?? "").trim(); if (v && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = "http://" + v; return v.replace(/\/+$/, ""); };
+function urlError(v) {
+  let u; try { u = new URL(normUrl(v)); } catch { return "Not an address: use host:port or http://host:port"; }
+  if (!/^https?:$/.test(u.protocol)) return "Must be http:// or https://";
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (!host.includes(":") && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i.test(host)) return "The host name has characters a DNS name can't have";
+  return null;
+}
+
 // Mirrors the server's validate() for the fields the wizard checks before moving on.
 function check(k) {
   const v = String(S.values[k] ?? S.by[k].value ?? "");
@@ -283,7 +308,7 @@ function check(k) {
   if (s.type === "number" && v !== "" && !/^\d+(\.\d+)?$/.test(v)) return "Must be a number";
   if (/PORT$/.test(k) && v !== "" && !(+v >= 0 && +v <= 65535)) return "Must be a port (0 to 65535)";
   if (k === "HTV_TEAM" && v && !/^[A-Z]{2,3}$/.test(v)) return "Use the team's tricode, such as EDM";
-  if (k === "HTV_BYPARR_URL" && v && !/^https?:\/\/\S+$/.test(v)) return "Must start with http:// or https://";
+  if (k === "HTV_BYPARR_URL" && v) return urlError(v);
   if (k === "HTV_EDGE_PUBLIC" && v && !v.split(",").every(e => /^[^=\s]+=https?:\/\/\S+$/.test(e))) return "Each row needs a host name and an http(s) URL";
   if (k === "HTV_MTX_SEGMENT_DURATION" && !/^\d+(ms|s|m)$/.test(v)) return "A duration such as 2s";
   return null;
@@ -308,13 +333,12 @@ function byparrTest(resultBox) {
     b.disabled = false;
   });
 }
-const resultRow = () => h("div", { style: "display:flex;gap:12px;align-items:center;min-height:24px" });
+const resultRow = () => h("div", { style: "display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;min-height:24px" });
 
 const STEP_BODY = {
   1: () => [
     callout("shield-check", "You unlocked this page with the one-time setup code from the container log. After setup it asks for the access token instead.", "accent"),
     field("HTV_TOKEN", { generateLabel: "Generate new", hint: "Generated in your browser: 64 hex characters. Hidden by default; the eye shows it, the copy button copies it." }),
-    field("HTV_HOST"),
   ],
   2: () => [
     row(".r3", field("HTV_PORT", { hint: "M3U, XMLTV, /live" }), field("HTV_MTX_HLS_PORT", { hint: "/ch_<id>/index.m3u8" }), field("HTV_MTX_FMP4_PORT", { hint: "Multi-audio feeds. 0 = off" })),
@@ -326,7 +350,7 @@ const STEP_BODY = {
   3: () => {
     const res = resultRow();
     return [
-      h("div.inline", {}, field("HTV_BYPARR_URL", { hint: "Leave empty to run without a captcha solver." }), h("div", { style: "padding-bottom:22px" }, byparrTest(res))),
+      h("div.inline", {}, field("HTV_BYPARR_URL", { placeholder: "zimaboard:8193", hint: "IP, Docker name or Tailscale MagicDNS name with its port, e.g. zimaboard:8193 or zimaboard.tail1234.ts.net:8193. Test checks the name resolves inside the container. Empty = no captcha solver." }), h("div", {}, byparrTest(res))),
       res,
       field("HTV_BYPARR_TOKEN", { hint: "Optional. Sent as X-Byparr-Token." }),
       row("", field("HTV_CONDENSE"), field("HTV_TEAM", { placeholder: "All teams" })),
@@ -347,7 +371,7 @@ const STEP_BODY = {
       h("div.rh", {}, h("span.overline.dim", {}, title), h("button.linklike", { type: "button", onclick: () => { step = s; rerender(); } }, "Edit")),
       items.map(([label, keys]) => h("div.rr", {}, h("div", {}, h("span.label-s", {}, label), h("span.caption.faint", {}, keys.join(" · "))), h("div", {}, keys.map(show).join(" · ")))));
     return [
-      box("Access", 1, [["Access token", ["HTV_TOKEN"]], ["Listen address", ["HTV_HOST"]]]),
+      box("Access", 1, [["Access token", ["HTV_TOKEN"]]]),
       box("Network", 2, [["Ports (htv · HLS · fMP4)", ["HTV_PORT", "HTV_MTX_HLS_PORT", "HTV_MTX_FMP4_PORT"]], ["Public address", ["HTV_EDGE_PUBLIC"]], ["LAN playlist port", ["HTV_EDGE_PORT"]]]),
       box("Sources", 3, [["Byparr", ["HTV_BYPARR_URL"]], ["Channel layout", ["HTV_CONDENSE", "HTV_MIN_SCORE"]], ["Team", ["HTV_TEAM"]]]),
       box("Streaming", 4, [["MediaMTX", ["HTV_MEDIAMTX", "HTV_MTX_SEGMENT_DURATION", "HTV_MTX_SEGMENT_COUNT"]], ["WebRTC", ["HTV_MTX_WEBRTC"]], ["Folders", ["HTV_DATA", "HTV_LOGOS"]]]),
@@ -397,7 +421,7 @@ let group = "access", query = "";
 const groupSummary = g => {
   const v = val;
   switch (g) {
-    case "access": return (S.by.HTV_TOKEN.isSet || S.values.HTV_TOKEN ? "Token set" : "No token") + " · " + v("HTV_HOST");
+    case "access": return (S.by.HTV_TOKEN.isSet || S.values.HTV_TOKEN ? "Token set" : "No token");
     case "network": return [v("HTV_PORT"), v("HTV_MTX_HLS_PORT"), v("HTV_MTX_FMP4_PORT")].join(" · ");
     case "public": return v("HTV_EDGE_PUBLIC") ? v("HTV_EDGE_PUBLIC").split(",").map(e => e.split("=")[0]).join(", ") : "Not set";
     case "sources": return v("HTV_BYPARR_URL") ? "Byparr, SportSurge" : "No captcha solver";
@@ -414,12 +438,12 @@ function groupFields(g) {
   const all = S.list.filter(s => s.group === g).map(s => s.key);
   const pairs = keys => { const out = []; for (let i = 0; i < keys.length; i += 2) out.push(row("", field(keys[i]), keys[i + 1] ? field(keys[i + 1]) : h("div"))); return out; };
   switch (g) {
-    case "access": return [field("HTV_TOKEN"), callout("warning", "Rotating the token signs out Jellyfin, IPTV apps and the stream host until they get the new one.", "accent"), field("HTV_HOST")];
+    case "access": return [field("HTV_TOKEN"), callout("warning", "Rotating the token signs out Jellyfin, IPTV apps and the stream host until they get the new one.", "accent")];
     case "network": return [row(".r3", field("HTV_PORT"), field("HTV_MTX_HLS_PORT"), field("HTV_MTX_FMP4_PORT")), field("HTV_EDGE_PORT"), callout("info", "Ports inside the container. If you change one, change the ports: line of your compose file too.")];
     case "public": return [field("HTV_EDGE_PUBLIC")];
     case "sources": {
       const res = resultRow();
-      return [h("div.inline", {}, field("HTV_BYPARR_URL"), h("div", { style: "padding-bottom:22px" }, byparrTest(res))), res, field("HTV_BYPARR_TOKEN"),
+      return [h("div.inline", {}, field("HTV_BYPARR_URL"), h("div", {}, byparrTest(res))), res, field("HTV_BYPARR_TOKEN"),
         row(".r3", field("HTV_BYPARR_TIMEOUT_SEC"), field("HTV_BYPARR_CONCURRENCY"), field("HTV_BYPARR_COOLDOWN_MIN")),
         row("", field("HTV_SPORTSURGE_LEAD_MIN"), field("HTV_SPORTSURGE_REFRESH_MIN"))];
     }
@@ -544,7 +568,7 @@ function renderStatus(body, d) {
     card("MediaMTX", "television-simple", !m.on ? pill("off", "Off") : pill(m.hls.up && m.fmp4.up !== false ? "ok" : "error", m.hls.up && m.fmp4.up !== false ? "Healthy" : "Down"),
       [["MPEG-TS HLS", m.on ? `:${m.hls.port} · ${up(m.hls.up)}` : "off"], ["fMP4 HLS", m.on && m.fmp4.port !== "0" ? `:${m.fmp4.port} · ${up(m.fmp4.up)}` : "off"], ["WebRTC", m.webrtc ? "On" : "Off"]]),
     card("Byparr", "shield-check", pill(by.state === "ok" ? "ok" : by.state === "slow" ? "warn" : by.state === "off" ? "off" : "error", by.state === "ok" ? "Reachable" : by.state === "slow" ? "Slow" : by.state === "off" ? "Off" : "Down"),
-      [["Address", (by.url || "not set").replace(/^https?:\/\//, "")], ["Last check", `${by.ms != null ? by.ms + " ms · " : ""}${ago(by.checkedAt)}`], ["Result", by.message || ""]]),
+      [["Address", (by.url || "not set").replace(/^https?:\/\//, "")], ["Last check", `${by.ms != null ? by.ms + " ms · " : ""}${ago(by.checkedAt)}`], ["Result", by.message || ""]], by.dns === false ? h("div.err", {}, by.message) : null),
     card("Schedule", "list-bullets", pill(sv.status === "ok" ? "ok" : "warn", sv.status === "ok" ? "Fresh" : sv.status), [["NHL games", String(d.schedule.games)], ["With SportSurge", String(d.schedule.sportsurgeGames)], ["Next scrape", sv.nextScrapeAt ? ago(sv.nextScrapeAt) : "–"]]));
   const rows = d.channels.slice().sort((a, b) => (a.start || "").localeCompare(b.start || "") || a.game.localeCompare(b.game));
   const table = h("div.card.table-card", {},

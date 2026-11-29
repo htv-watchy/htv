@@ -101,3 +101,21 @@ test("--export prints shell-safe lines that a shell reads back unchanged", () =>
     { env: { PATH: process.env.PATH, HTV_DATA, HTV_PORT: "9001" } }).toString();
   assert.equal(out, `${tricky}|9001|HTV_PORT`);
 });
+
+test("Byparr addresses: IPs, Docker names and Tailscale MagicDNS names, with or without http://", () => {
+  for (const ok of ["http://192.168.2.152:8193", "zimaboard:8193", "http://zimaboard:8193", "zimaboard.tail1234.ts.net:8193",
+    "https://byparr.tail-scale.ts.net", "http://byparr:8191/", "[fd7a:115c:a1e0::1]:8193", "http://100.101.102.103:8193"])
+    assert.equal(config.validate("HTV_BYPARR_URL", ok), null, ok);
+  assert.match(config.validate("HTV_BYPARR_URL", "http://zima_board:8193"), /DNS name/);
+  assert.match(config.validate("HTV_BYPARR_URL", "ftp://zimaboard"), /http/);
+  assert.equal(config.normalize("HTV_BYPARR_URL", " zimaboard.tail1234.ts.net:8193/ "), "http://zimaboard.tail1234.ts.net:8193");
+  assert.equal(config.normalize("HTV_BYPARR_URL", "https://x.ts.net"), "https://x.ts.net");
+  assert.equal(config.normalize("HTV_BYPARR_URL", ""), "");
+  assert.equal(config.normalize("HTV_TEAM", "EDM"), "EDM");
+});
+
+test("the listen address must be an IP", () => {
+  assert.equal(config.validate("HTV_HOST", "0.0.0.0"), null);
+  assert.equal(config.validate("HTV_HOST", "::"), null);
+  assert.match(config.validate("HTV_HOST", "zimaboard"), /IP address/);
+});

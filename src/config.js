@@ -23,7 +23,6 @@ const crypto = require("crypto");
 const S = [
   // Access
   ["HTV_TOKEN", "access", "Access token", "", { type: "secret", hint: "Clients send it as ?token= or an Authorization: Bearer header. 64 hex characters is plenty." }],
-  ["HTV_HOST", "access", "Listen address in container", "0.0.0.0", { hint: "Address htv listens on inside the container." }],
   // Network
   ["HTV_PORT", "network", "htv port", "8787", { type: "number", hint: "Playlists, guide and /live. Docker publishes it: keep compose's ports in step." }],
   ["HTV_MTX_HLS_PORT", "network", "HLS (MPEG-TS) port", "8888", { type: "number", hint: "/ch_<id>/index.m3u8, single audio track." }],
@@ -32,7 +31,7 @@ const S = [
   // Public address
   ["HTV_EDGE_PUBLIC", "public", "Public addresses", "", { type: "edge", hint: "Clients that reach htv on one of these host names get playlist links to the public MediaMTX URL beside it (usually with a secret path). Everyone else gets http://<host>:<LAN playlist port>." }],
   // Sources
-  ["HTV_BYPARR_URL", "sources", "Byparr address", "http://192.168.2.152:8193", { hint: "Captcha solver for the schedule, NHL API, link pages and SportSurge. Empty = run without one (or use <data>/byparr.json)." }],
+  ["HTV_BYPARR_URL", "sources", "Byparr address", "http://192.168.2.152:8193", { hint: "Captcha solver for the schedule, NHL API, link pages and SportSurge. An IP, a Docker service name or a Tailscale MagicDNS name, with its port: zimaboard:8193 or zimaboard.tail1234.ts.net:8193. Empty = run without one (or use <data>/byparr.json)." }],
   ["HTV_BYPARR_TOKEN", "sources", "Byparr token", "", { type: "secret", hint: "Sent as X-Byparr-Token." }],
   ["HTV_BYPARR_TIMEOUT_SEC", "sources", "Byparr timeout (s)", "60", { type: "number" }],
   ["HTV_BYPARR_CONCURRENCY", "sources", "Byparr solves at once", "1", { type: "number" }],
@@ -66,6 +65,8 @@ const S = [
   ["HTV_MTX_WEBRTC_ADDITIONAL_HOSTS", "webrtc", "Advertised hosts", "", { type: "list", hint: "Public host names or IPs, comma-separated." }],
   ["HTV_MTX_WEBRTC_STUN", "webrtc", "STUN / TURN servers", "", { type: "list", hint: "Comma-separated, e.g. stun:stun.l.google.com:19302" }],
   // Advanced
+  // Not in the wizard: in Docker it stays 0.0.0.0 and compose's ports: lines decide who can connect.
+  ["HTV_HOST", "advanced", "Listen address (inside the container)", "0.0.0.0", { hint: "Keep 0.0.0.0 in Docker: who can connect is set by the ports: lines in compose. Must be an address the container has; otherwise htv falls back to 0.0.0.0." }],
   ["HTV_CONCURRENCY", "advanced", "Links checked at once", "2", { type: "number" }],
   ["HTV_REFRESH_MIN", "advanced", "Scrape interval (min)", "5", { type: "number" }],
   ["HTV_IDLE_REFRESH_MIN", "advanced", "Idle scrape interval (min)", "30", { type: "number", hint: "When no game is within 3 h." }],
@@ -154,7 +155,7 @@ function importEnvFile(env = process.env) {
   const got = [];
   for (const [k, v] of Object.entries(vals)) {
     if (!BY_KEY[k] || BY_KEY[k].ro || v === "" || v === "CHANGE_ME" || validate(k, v)) continue;
-    saved[k] = v; got.push(k);
+    saved[k] = normalize(k, v); got.push(k);
   }
   write(saved, env);
   fs.renameSync(f, f + ".imported");
@@ -186,6 +187,25 @@ function apply(env = process.env) {
 // Set up = there is an access token. Until then the server serves only the setup page.
 const isSetUp = (env = process.env) => !!resolve(env).HTV_TOKEN.value;
 
+// A Byparr address may be typed without a scheme ("zimaboard:8193", "byparr.tail1234.ts.net:8193"):
+// it gets http://, and a trailing slash is dropped. Hosts may be IPs, short names (Docker service names,
+// Tailscale MagicDNS short names) or full names such as *.ts.net.
+function normalizeUrl(v) {
+  v = String(v ?? "").trim();
+  if (v && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = "http://" + v;
+  return v.replace(/\/+$/, "");
+}
+function urlError(v) {
+  let u;
+  try { u = new URL(v); } catch { return "not an address: use host:port or http://host:port"; }
+  if (!/^https?:$/.test(u.protocol)) return "must be http:// or https://";
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (!host) return "needs a host name or IP";
+  if (!host.includes(":") && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i.test(host)) return "the host name has characters a DNS name can't have";
+  return null;
+}
+const normalize = (key, value) => key === "HTV_BYPARR_URL" ? normalizeUrl(value) : value;
+
 const shq = v => "'" + String(v).replace(/'/g, "'\\''") + "'";
 
 // Checks one value; returns an error message or null.
@@ -201,8 +221,9 @@ function validate(key, value) {
   if (s.type === "bool" && !["", "0", "1"].includes(v)) return "must be on or off";
   if (s.type === "select" && !s.options.some(([o]) => o === v)) return "not one of the choices";
   if (key === "HTV_TOKEN" && v.length < 16) return "use at least 16 characters";
+  if (key === "HTV_HOST" && v && !require("net").isIP(v)) return "must be an IP address, such as 0.0.0.0";
   if (key === "HTV_TEAM" && v && !/^[A-Z]{2,3}$/.test(v)) return "use the team's tricode, such as EDM";
-  if (key === "HTV_BYPARR_URL" && v && !/^https?:\/\/\S+$/.test(v)) return "must start with http:// or https://";
+  if (key === "HTV_BYPARR_URL" && v) return urlError(normalizeUrl(v));
   if (key === "HTV_EDGE_PUBLIC" && v && !v.split(",").every(e => /^[^=\s]+=https?:\/\/\S+$/.test(e))) return "each entry is host=https://url";
   if (/^HTV_MTX_(SEGMENT_DURATION|READ_TIMEOUT|ON_DEMAND_START_TIMEOUT|ON_DEMAND_CLOSE_AFTER)$/.test(key) && !/^\d+(ms|s|m)$/.test(v)) return "a duration such as 2s";
   return null;
@@ -210,7 +231,7 @@ function validate(key, value) {
 
 const newSetupCode = () => crypto.randomBytes(5).toString("base64url").toUpperCase().replace(/[^A-Z0-9]/g, "X").slice(0, 6);
 
-module.exports = { SETTINGS, BY_KEY, SECRET, file, read, write, migrate, importEnvFile, parseEnvFile, resolve, apply, overrides, isSetUp, validate, newSetupCode };
+module.exports = { normalize, normalizeUrl, SETTINGS, BY_KEY, SECRET, file, read, write, migrate, importEnvFile, parseEnvFile, resolve, apply, overrides, isSetUp, validate, newSetupCode };
 
 // `node src/config.js --export`: migrate if needed, then print `export KEY='value'` lines for docker/start.sh.
 if (require.main === module && process.argv[2] === "--export") {

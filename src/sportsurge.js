@@ -10,6 +10,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { normalizeUrl } = require("./config"); // "host:port" works too
 const { Parser } = require("htmlparser2");
 const { teamsIn, isTeamGame } = require("./stats");
 
@@ -27,7 +28,7 @@ const cache = { list: null, games: new Map(), running: null }; // list: { at, ro
 function config() {
   let file = {};
   try { file = JSON.parse(fs.readFileSync(path.join(process.env.HTV_DATA || "htv-data", "byparr.json"), "utf8")); } catch {}
-  return { url: process.env.HTV_BYPARR_URL || file.url || "", token: process.env.HTV_BYPARR_TOKEN || file.token || "" };
+  return { url: normalizeUrl(process.env.HTV_BYPARR_URL || file.url || ""), token: process.env.HTV_BYPARR_TOKEN || file.token || "" };
 }
 
 // One Byparr request: the page's HTML once the challenge is solved.

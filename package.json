@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "scrape": "node src/scraper.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:ui": "node test/ui/typing.js"
   },
   "keywords": [
     "hockey",
