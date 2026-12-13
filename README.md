@@ -104,6 +104,8 @@ like) are ignored; keep them where those services read them.
 | `HTV_BROWSER_PAGES` | `2` | Open browser pages for stream hosts that refuse plain requests |
 | `HTV_BROWSER_PAGE_IDLE_SEC` | `45` | Such a page closes after this long without requests |
 | `HTV_CHROMIUM_NICE` | `15` | Link-check browser CPU priority, so it can't starve the stream proxy (`0` = off) |
+| `HTV_CHROMIUM_RECYCLE_MB` | `1024` | Close and relaunch the browser when its processes use more than this, once nothing has used it for 10 min (a playing stream's cookies live in it). `0` = off |
+| `HTV_CHROMIUM_MAX_AGE_H` | `24` | Same, after the browser has run this long. `0` = off |
 | `HTV_DISABLE_GPU` | `1` | Start Chromium with `--disable-gpu` (no GPU in the container) |
 | `HTV_BLOCK_HEAVY` | `1` | Link checks skip images, fonts and video |
 | `HTV_LOG_PAGES` | *(empty)* | `1` logs every page a link check opens |

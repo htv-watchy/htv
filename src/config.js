@@ -83,6 +83,8 @@ const S = [
   ["HTV_BROWSER_PAGES", "advanced", "Browser pages for stream hosts", "2", { type: "number" }],
   ["HTV_BROWSER_PAGE_IDLE_SEC", "advanced", "Close idle browser page after (s)", "45", { type: "number" }],
   ["HTV_CHROMIUM_NICE", "advanced", "Link-check CPU priority (nice)", "15", { type: "number", hint: "0 = off." }],
+  ["HTV_CHROMIUM_RECYCLE_MB", "advanced", "Relaunch the browser over (MB)", "1024", { type: "number", hint: "Only while no stream or check has used it for 10 min. 0 = off." }],
+  ["HTV_CHROMIUM_MAX_AGE_H", "advanced", "Relaunch the browser after (h)", "24", { type: "number", hint: "Same idle rule. 0 = off." }],
   ["HTV_DISABLE_GPU", "advanced", "Start Chromium without GPU", "1", { type: "bool" }],
   ["HTV_BLOCK_HEAVY", "advanced", "Skip images, fonts and video in checks", "1", { type: "bool" }],
   ["HTV_LOG_PAGES", "advanced", "Log every page a check opens", "", { type: "bool" }],
