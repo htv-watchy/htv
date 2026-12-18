@@ -117,6 +117,51 @@ function pngPayload(buf) {
   return tsStart(ts) === 0 ? ts : null;
 }
 
+// Other mirrors store the TS as the PNG's pixels: an 8-bit RGB(A) or grey image whose unfiltered
+// scanlines hold "MOPX", a 32-bit big-endian length, 32 more header bytes, then that many TS bytes.
+// Returns the TS bytes, or null if `buf` is not that format.
+function pngPixelPayload(buf) {
+  if (buf.length < 64 || buf.readUInt32BE(0) !== 0x89504e47) return null;
+  let w = 0, h = 0, bpp = 0;
+  const idat = [];
+  for (let o = 8; o + 12 <= buf.length;) {
+    const len = buf.readUInt32BE(o), type = buf.toString("latin1", o + 4, o + 8);
+    if (o + 12 + len > buf.length) break;
+    const d = buf.subarray(o + 8, o + 8 + len);
+    if (type === "IHDR") {
+      w = d.readUInt32BE(0); h = d.readUInt32BE(4);
+      if (d[8] !== 8 || d[12] !== 0) return null; // 8-bit, not interlaced
+      bpp = { 0: 1, 2: 3, 4: 2, 6: 4 }[d[9]] || 0;
+    } else if (type === "IDAT") idat.push(d);
+    else if (type === "IEND") break;
+    o += 12 + len;
+  }
+  if (!w || !h || !bpp || !idat.length) return null;
+  let raw;
+  try { raw = require("zlib").inflateSync(Buffer.concat(idat)); } catch { return null; }
+  const stride = w * bpp;
+  if (raw.length < (stride + 1) * h) return null;
+  const out = Buffer.alloc(stride * h);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)], src = y * (stride + 1) + 1, cur = y * stride, prev = cur - stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? out[cur + x - bpp] : 0, b = y ? out[prev + x] : 0, c = y && x >= bpp ? out[prev + x - bpp] : 0;
+      let p = 0;
+      if (f === 1) p = a;
+      else if (f === 2) p = b;
+      else if (f === 3) p = (a + b) >> 1;
+      else if (f === 4) { const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c); p = pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      else if (f !== 0) return null;
+      out[cur + x] = (raw[src + x] + p) & 255;
+    }
+  }
+  if (out.toString("latin1", 0, 4) !== "MOPX") return null;
+  const n = out.readUInt32BE(4);
+  if (n < 188 || 40 + n > out.length) return null;
+  const ts = out.subarray(40, 40 + n);
+  return tsStart(ts) === 0 ? ts : null;
+}
+
 // The response for one proxied request of stream context `id`. Playlists are rewritten
 // so that every URL in them goes through `wrap`.
 // `timeout` (ms) caps the upstream wait: a live player needs a fast "dead" answer more than a slow success.
@@ -154,7 +199,7 @@ async function respond(fetcher, id, target, range, wrap, timeout = 15000) {
   // blockers. Browsers' players cope; ffmpeg doesn't, so cut the prefix off.
   if (res.ok() && (!range || /^bytes=0-$/.test(range)) && /^image\//i.test(contentType)) {
     const at = tsStart(body);
-    const ts = at >= 0 ? body.subarray(at) : pngPayload(body);
+    const ts = at >= 0 ? body.subarray(at) : pngPayload(body) || pngPixelPayload(body);
     if (ts) {
       return new Response(ts, { status: 200, headers: { ...CORS, "Content-Type": "video/mp2t", "Content-Length": String(ts.length) } });
     }
@@ -169,4 +214,4 @@ async function respond(fetcher, id, target, range, wrap, timeout = 15000) {
   return new Response(empty ? null : body, { status: res.status(), headers: outHeaders });
 }
 
-module.exports = { addContext, hasContext: id => contexts.has(id), respond, rewritePlaylist, probe, probeStatus, isPlaylist, useBrowser, headersOf: id => contexts.get(id) };
+module.exports = { pngPayload, pngPixelPayload, addContext, hasContext: id => contexts.has(id), respond, rewritePlaylist, probe, probeStatus, isPlaylist, useBrowser, headersOf: id => contexts.get(id) };
