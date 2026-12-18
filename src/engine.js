@@ -128,7 +128,8 @@ async function fetcher() {
 
 // Byparr is slow and heavy, so a link it already failed on is left alone for a while.
 const BYPARR_COOLDOWN_MS = Number(process.env.HTV_BYPARR_COOLDOWN_MIN || 30) * 60000;
-const byparrTried = new Map(); // link -> time of the last attempt
+// link -> time of the last attempt, saved in <data>/byparr-tried.json so a restart keeps the cooldowns.
+const byparrTried = require("./triedstore").createTriedStore("byparr-tried", BYPARR_COOLDOWN_MS);
 const M3U8_RE = /https?:(?:\\?\/){2}[^"'\s<>\\]+?\.m3u8[^"'\s<>\\]*/i;
 
 // The hidden pages found no playlist: either the embed is dead or a captcha/Cloudflare page stopped
