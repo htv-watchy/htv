@@ -155,10 +155,18 @@ function pngPixelPayload(buf) {
       out[cur + x] = (raw[src + x] + p) & 255;
     }
   }
-  if (out.toString("latin1", 0, 4) !== "MOPX") return null;
-  const n = out.readUInt32BE(4);
-  if (n < 188 || 40 + n > out.length) return null;
-  const ts = out.subarray(40, 40 + n);
+  let ts;
+  if (out.toString("latin1", 0, 4) === "MOPX") {
+    const n = out.readUInt32BE(4);
+    if (n < 188 || 40 + n > out.length) return null;
+    ts = out.subarray(40, 40 + n);
+  } else if (out[12] === 0x1f && out[13] === 0x8b && out[14] === 8) {
+    // Newer layout (Dec 2026): 8 bytes that change per segment, a 32-bit big-endian length, then
+    // that many bytes of gzip holding the TS.
+    const n = out.readUInt32BE(8);
+    if (n < 18 || 12 + n > out.length) return null;
+    try { ts = require("zlib").gunzipSync(out.subarray(12, 12 + n)); } catch { return null; }
+  } else return null;
   return tsStart(ts) === 0 ? ts : null;
 }
 

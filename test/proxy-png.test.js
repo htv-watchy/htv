@@ -14,11 +14,19 @@ function chunk(type, data) {
 
 // A fake TS of `packets` packets, wrapped the way the mirrors do: "MOPX" + length + 32 bytes, as RGB pixels,
 // each scanline using a different PNG filter so the decoder's unfiltering is exercised.
-function wrap(packets, { magic = "MOPX" } = {}) {
+// With gzip: true, the newer layout instead: 8 varying bytes + length + gzip of the TS.
+function wrap(packets, { magic = "MOPX", gzip = false } = {}) {
   const ts = Buffer.alloc(packets * 188);
   for (let i = 0; i < packets; i++) { ts[i * 188] = 0x47; for (let j = 1; j < 188; j++) ts[i * 188 + j] = (i * 7 + j * 13) & 255; }
-  const head = Buffer.alloc(40); head.write(magic, 0, "latin1"); head.writeUInt32BE(ts.length, 4);
-  const data = Buffer.concat([head, ts]);
+  let data;
+  if (gzip) {
+    const gz = zlib.gzipSync(ts);
+    const head = Buffer.alloc(12); head.write("c93b098045ef1dac", 0, "hex"); head.writeUInt32BE(gz.length, 8);
+    data = Buffer.concat([head, gz]);
+  } else {
+    const head = Buffer.alloc(40); head.write(magic, 0, "latin1"); head.writeUInt32BE(ts.length, 4);
+    data = Buffer.concat([head, ts]);
+  }
   const w = 64, bpp = 3, stride = w * bpp, h = Math.ceil(data.length / stride);
   const px = Buffer.alloc(stride * h); data.copy(px);
   const rows = [];
@@ -49,4 +57,11 @@ test("pngPixelPayload decodes a TS stored in PNG pixels", () => {
 test("pngPixelPayload ignores PNGs without the MOPX header", () => {
   assert.strictEqual(pngPixelPayload(wrap(10, { magic: "NOPE" }).png), null);
   assert.strictEqual(pngPixelPayload(Buffer.from("not a png at all, just text that is long enough to check")), null);
+});
+
+test("pngPixelPayload decodes the gzip layout (8 bytes + length + gzip of the TS)", () => {
+  const { png, ts } = wrap(40, { gzip: true });
+  const out = pngPixelPayload(png);
+  assert.ok(out);
+  assert.deepStrictEqual(Buffer.from(out), ts);
 });
