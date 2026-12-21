@@ -77,6 +77,8 @@ const S = [
   ["HTV_PLAYLIST_TIMEOUT_SEC", "advanced", "Playlist timeout (s)", "3", { type: "number" }],
   ["HTV_SEGMENT_TIMEOUT_SEC", "advanced", "Segment timeout (s)", "6", { type: "number" }],
   ["HTV_STALL_SEC", "advanced", "Stall after (s)", "8", { type: "number" }],
+  ["HTV_PACE_MIN_SEC", "advanced", "Segment cushion, steady mirror (s)", "2", { type: "number", hint: "New segments are listed on a steady beat this far behind the mirror, so one posted late doesn't restart the stream." }],
+  ["HTV_PACE_MAX_SEC", "advanced", "Segment cushion, bursty mirror (s)", "5", { type: "number", hint: "The most a mirror that posts segments in bursts is held back. 0 = no cushion." }],
   ["HTV_FAIL_BACKOFF_AFTER", "advanced", "Failures before back-off", "3", { type: "number" }],
   ["HTV_FAIL_BACKOFF_MAX_MIN", "advanced", "Longest back-off (min)", "30", { type: "number" }],
   ["HTV_FAIL_DEMAND_RETRY_SEC", "advanced", "Retry a watched backed-off link (s)", "120", { type: "number" }],

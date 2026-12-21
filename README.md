@@ -98,6 +98,8 @@ like) are ignored; keep them where those services read them.
 | `HTV_PLAYLIST_TIMEOUT_SEC` | `3` | A slower playlist fetch counts as a dead mirror |
 | `HTV_SEGMENT_TIMEOUT_SEC` | `6` | Same for a segment |
 | `HTV_STALL_SEC` | `8` | A playlist frozen this long (or 2.5 × target duration) counts as dead |
+| `HTV_PACE_MIN_SEC` | `2` | New segments are listed on a steady beat at least this far behind the mirror, so a segment posted late doesn't make MediaMTX restart the stream |
+| `HTV_PACE_MAX_SEC` | `5` | The most that cushion grows for a mirror that posts in bursts (sized from its measured lateness; such mirrors also rank lower). `0` turns it off |
 | `HTV_FAIL_BACKOFF_AFTER` | `3` | Failed checks in a row before a link is skipped for 10, 30, then up to the max |
 | `HTV_FAIL_BACKOFF_MAX_MIN` | `30` | Longest skip |
 | `HTV_FAIL_DEMAND_RETRY_SEC` | `120` | A backed-off link someone is watching is still retried this often |

@@ -126,6 +126,7 @@ function recentCapture(link) {
 
 // How stable a link has been, 0..1: its recent success rate (pulled toward 0.5 while there is little
 // history), moved by what the last check said. Failures include mid-stream "down"/"stall" reports.
+let penaltyOf = () => 0; // pacer.penalty: how bursty a mirror has been while played
 function score(link) {
   const h = health.get(link);
   const n = h?.n || 0;
@@ -134,6 +135,7 @@ function score(link) {
   if (status === "ok") s += 0.15;
   else if (status === "fail") s -= 0.25;
   if (h?.until && Date.now() < h.until) s -= 0.2; // backed off
+  s -= penaltyOf(link) || 0; // a mirror that posts segments in bursts makes viewers wait
   return Math.min(1, Math.max(0, s));
 }
 
@@ -170,6 +172,7 @@ function seed(checks) {
 
 module.exports = {
   init(fn) { extractFn = fn; },
+  setPenalty(fn) { penaltyOf = fn; },
   setConcurrency(n) { concurrency = Math.max(1, n | 0); pump(); },
   check,
   freshCapture,
