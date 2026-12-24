@@ -62,15 +62,65 @@ async function launch() {
   } catch (err) {
     console.error("adblock unavailable:", err);
   }
-  // A crashed browser is relaunched by the next extraction.
+  // A crashed browser is relaunched by the next extraction. A recycled one has already been replaced.
   browser.on("disconnected", () => {
+    if (state?.browser !== browser) return;
     console.error("browser disconnected; will relaunch");
     starting = state = null;
   });
-  return (state = { browser, context, blocker });
+  return (state = { browser, context, blocker, since: Date.now() });
 }
 
 const ready = () => (starting ||= launch().catch(err => { starting = null; throw err; }));
+
+// One browser left running for two weeks grew to 38 renderers and ~5 GB and took the host down with it
+// (2026-12-12). So the browser is closed and relaunched when it is big or old, but only while nobody uses
+// it: a playing stream's cookies live in the browser context, and a relaunch would drop them.
+const RECYCLE_MB = Math.max(0, +(process.env.HTV_CHROMIUM_RECYCLE_MB ?? 1024));
+const MAX_AGE_MS = Math.max(0, +(process.env.HTV_CHROMIUM_MAX_AGE_H ?? 24)) * 3600000;
+const IDLE_MS = 10 * 60000;
+let lastUse = Date.now();
+let inflight = 0;
+const used = () => { lastUse = Date.now(); };
+
+// Chromium's processes in this container (their RSS and how many are renderers), read from /proc.
+function chromiumMemory() {
+  let mb = 0, renderers = 0, procs = 0;
+  for (const pid of fs.readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      if (!cmd.includes("chrome-headless-shell")) continue;
+      const rss = /VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, "utf8"));
+      if (!rss) continue; // a zombie
+      procs++;
+      mb += +rss[1] / 1024;
+      if (cmd.includes("--type=renderer")) renderers++;
+    } catch {} // the process exited meanwhile
+  }
+  return { mb: Math.round(mb), renderers, procs };
+}
+
+async function recycle(why) {
+  const old = state;
+  if (!old) return;
+  starting = state = null; // the next ready() launches a fresh browser
+  console.log(`browser: relaunching (${why})`);
+  await old.browser.close().catch(() => {});
+}
+
+let ticks = 0;
+function watchMemory() {
+  if (!state) return;
+  let m;
+  try { m = chromiumMemory(); } catch { return; } // no /proc (not Linux)
+  const pages = state.context.pages().length;
+  if (ticks++ % 6 === 0) console.log(`chromium: ${pages} pages (pool ${pool.size()}), ${m.renderers} renderers, ${m.procs} processes, ${m.mb} MB`);
+  const idle = !inflight && !pool.size() && Date.now() - lastUse > IDLE_MS;
+  if (!idle) return;
+  if (RECYCLE_MB && m.mb > RECYCLE_MB) recycle(`${m.mb} MB over HTV_CHROMIUM_RECYCLE_MB=${RECYCLE_MB}, ${m.renderers} renderers, ${pages} pages`);
+  else if (MAX_AGE_MS && Date.now() - state.since > MAX_AGE_MS) recycle(`running ${Math.round((Date.now() - state.since) / 3600000)} h, ${m.mb} MB`);
+}
 
 // Pages that fetch playlists for browser-only stream hosts. Each is a stub document at the embed's origin (no
 // player), so one costs little; HTV_BROWSER_PAGES caps them. Total Chromium pages are therefore at most
@@ -118,11 +168,13 @@ async function start(dir) {
     setInterval(() => ready().then(({ context }) => console.log(`chromium pages: ${context.pages().length} (pool ${pool.size()})`)).catch(() => {}), 5000).unref();
   }
   await ready();
+  setInterval(watchMemory, 5 * 60000).unref();
   checker.init(extractVerified);
 }
 
 // Request context that shares cookies with the extraction pages (the proxy fetches with it).
 async function fetcher() {
+  used();
   return (await ready()).context.request;
 }
 
@@ -162,7 +214,13 @@ async function extractViaByparr(context, link, signal) {
 // Extract a link's stream and confirm its playlist really loads through the proxy.
 // `prior` (the link's last good capture, from a recheck) is tried first: if its playlist still
 // loads, the link is alive and no page needs to be opened.
-async function extractVerified(link, { prior, ...opts } = {}) {
+async function extractVerified(link, opts) {
+  inflight++;
+  used();
+  try { return await extractVerifiedNow(link, opts); } finally { inflight--; used(); }
+}
+
+async function extractVerifiedNow(link, { prior, ...opts } = {}) {
   const { context, blocker } = await ready();
   // A browser-only host's playlist can't be probed with the request API; it is re-extracted instead.
   if (prior && proxy.hasContext(prior.id) && !extractor.isBrowserOnly(prior.url) && await proxy.probe(context.request, prior.id, prior.url)) return prior;

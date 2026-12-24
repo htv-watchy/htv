@@ -51,6 +51,7 @@ const checker = require("./checker");
 const proxy = require("./proxy");
 const stats = require("./stats");
 const livetv = require("./livetv");
+const pacer = require("./pacer");
 const { createAdmin } = require("./admin");
 
 const PORT = +(process.env.HTV_PORT || 8787);
@@ -160,7 +161,7 @@ function dropFinished(games, labels, now) {
   for (const id of current.keys()) if (!games.some(g => g.id === id)) over.add(id); // gone from the schedule altogether
   for (const id of over) {
     const entry = current.get(id);
-    if (entry) { engine.pool.release(entry.capture.id); current.delete(id); log(`closed ${id}: game is over`); }
+    if (entry) { engine.pool.release(entry.capture.id); current.delete(id); pacer.forget(id); log(`closed ${id}: game is over`); }
     liveShared.delete(id);
   }
   for (const id of liveShared.keys()) if (!games.some(g => g.id === id)) liveShared.delete(id);
@@ -416,6 +417,26 @@ const LIVE_SHARE_MS = +(process.env.HTV_LIVE_SHARE_MS || 1500);
 const liveShared = new Map(); // channel id -> { at (0 while resolving), p }
 const captureLink = new Map(); // capture id -> link, to blame the right one for a failed segment
 
+// The pacer sizes each mirror's cushion from when its segments appear. Players poll only every segment or so,
+// which would make an on-time segment look up to one segment late, so while someone is watching (a poll in the
+// last WATCH_MS) the playing mirror's playlist is also read every PACE_POLL_MS. A failure here changes nothing:
+// failover stays with the players' own polls.
+const PACE_POLL_MS = 1000, WATCH_MS = 15000;
+let pacePolling = false;
+setInterval(async () => {
+  if (pacePolling) return;
+  pacePolling = true;
+  try {
+    await Promise.all([...current].map(async ([id, entry]) => {
+      const watched = liveShared.get(id)?.at;
+      if (!watched || Date.now() - watched > WATCH_MS || entry.stale) return;
+      const text = await livePlaylist(entry.capture).catch(() => null);
+      if (!text || current.get(id) !== entry) return; // the channel moved on meanwhile
+      pacer.observe(id, entry.link, renumber(entry, text, false), false);
+    }));
+  } finally { pacePolling = false; }
+}, PACE_POLL_MS).unref();
+
 // A mirror's playlist as one media playlist (the best variant of a master), or null.
 async function livePlaylist(capture) {
   const wrap = (u, kind) => streamUrl(capture.id, u, kind);
@@ -540,7 +561,8 @@ async function live(req, res, url) {
   if (res.destroyed) return;
   if (!r) return sendJson(res, 503, { error: "no working stream for this channel right now" });
   res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" });
-  res.end(r);
+  // Cut at serve time, not resolve time: a poll that shares an earlier resolve still gets segments now due.
+  res.end(pacer.cut(id, r));
 }
 
 // When every mirror of a channel is down, the mirrors of the game's other broadcasts it may switch to:
@@ -614,8 +636,12 @@ async function resolveLive(id, game, res) {
     }
   }
   if (res.destroyed) return null;
-  log(`live ${text ? "ok  " : "fail"} ${game.name} · ${game.channel}${refreshed && text ? " (refreshed)" : borrowed && text ? ` (switched to ${channelOf(entry.link)})` : switched && text ? " (switched mirror)" : ""}`);
-  return text ? renumber(entry, text, switched) : null;
+  if (!text) { log(`live fail ${game.name} · ${game.channel}`); return null; }
+  const out = renumber(entry, text, switched);
+  pacer.observe(id, entry.link, out, switched);
+  const pace = pacer.info(id);
+  log(`live ok   ${game.name} · ${game.channel}${refreshed ? " (refreshed)" : borrowed ? ` (switched to ${channelOf(entry.link)})` : switched ? " (switched mirror)" : ""}${pace ? ` · cushion ${(pace.delayMs / 1000).toFixed(1)}s` : ""}`);
+  return out;
 }
 
 /* ---------------- HTTP ---------------- */
@@ -687,6 +713,7 @@ function startHttp() {
   // Not set up yet: serve only the setup page. Nothing is scraped or checked until there is a token.
   if (!TOKEN) return startHttp();
   checker.setConcurrency(+(process.env.HTV_CONCURRENCY || 2));
+  checker.setPenalty(pacer.penalty);
   checker.onStatusChange((link, status) => { if (status !== "checking") log(`${status.padEnd(4)} ${link}`); });
   checker.onBackoff((link, fails, min) => log(fails
     ? `backoff ${link}: failed ${fails} times in a row, next check in ${min} min`

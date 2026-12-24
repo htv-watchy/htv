@@ -98,12 +98,16 @@ like) are ignored; keep them where those services read them.
 | `HTV_PLAYLIST_TIMEOUT_SEC` | `3` | A slower playlist fetch counts as a dead mirror |
 | `HTV_SEGMENT_TIMEOUT_SEC` | `6` | Same for a segment |
 | `HTV_STALL_SEC` | `8` | A playlist frozen this long (or 2.5 × target duration) counts as dead |
+| `HTV_PACE_MIN_SEC` | `2` | New segments are listed on a steady beat at least this far behind the mirror, so a segment posted late doesn't make MediaMTX restart the stream |
+| `HTV_PACE_MAX_SEC` | `5` | The most that cushion grows for a mirror that posts in bursts (sized from its measured lateness; such mirrors also rank lower). `0` turns it off |
 | `HTV_FAIL_BACKOFF_AFTER` | `3` | Failed checks in a row before a link is skipped for 10, 30, then up to the max |
 | `HTV_FAIL_BACKOFF_MAX_MIN` | `30` | Longest skip |
 | `HTV_FAIL_DEMAND_RETRY_SEC` | `120` | A backed-off link someone is watching is still retried this often |
 | `HTV_BROWSER_PAGES` | `2` | Open browser pages for stream hosts that refuse plain requests |
 | `HTV_BROWSER_PAGE_IDLE_SEC` | `45` | Such a page closes after this long without requests |
 | `HTV_CHROMIUM_NICE` | `15` | Link-check browser CPU priority, so it can't starve the stream proxy (`0` = off) |
+| `HTV_CHROMIUM_RECYCLE_MB` | `1024` | Close and relaunch the browser when its processes use more than this, once nothing has used it for 10 min (a playing stream's cookies live in it). `0` = off |
+| `HTV_CHROMIUM_MAX_AGE_H` | `24` | Same, after the browser has run this long. `0` = off |
 | `HTV_DISABLE_GPU` | `1` | Start Chromium with `--disable-gpu` (no GPU in the container) |
 | `HTV_BLOCK_HEAVY` | `1` | Link checks skip images, fonts and video |
 | `HTV_LOG_PAGES` | *(empty)* | `1` logs every page a link check opens |
