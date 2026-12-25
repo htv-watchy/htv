@@ -168,7 +168,7 @@ function dropFinished(games, labels, now) {
     liveShared.delete(id);
   }
   for (const id of liveShared.keys()) if (!games.some(g => g.id === id)) liveShared.delete(id);
-  for (const id of lastPoll.keys()) if (!games.some(g => g.id === id)) lastPoll.delete(id);
+  for (const id of [...lastPoll.keys(), ...sharing]) if (!games.some(g => g.id === id)) { lastPoll.delete(id); sharing.delete(id); }
   for (const [key] of demand) if (!games.some(g => demandKey(g) === key)) demand.delete(key);
 }
 
@@ -263,8 +263,10 @@ async function serveStream(req, res, url) {
     if (r.status >= 400 && r.status !== 416) { log(`stream ${r.status} ${target.slice(0, 90)}`); markDown(id); }
     return r;
   };
-  // A stream kept warm is pulled in two formats: download each segment once.
-  const warmId = warmer && !req.headers.range && !proxy.isPlaylist(target, "") && [...current].find(([ch, e]) => e.capture.id === id && warmer.has(ch))?.[0];
+  // A stream kept warm is pulled in two formats: download each segment once. That goes on after the warmer lets go
+  // of it, for the minutes MediaMTX keeps pulling and for anyone still watching (sharing is cleared with lastPoll).
+  const warmId = warmer && !req.headers.range && !proxy.isPlaylist(target, "") && [...current].find(([ch, e]) => e.capture.id === id && (warmer.has(ch) || sharing.has(ch)))?.[0];
+  if (warmId) sharing.add(warmId);
   if (warmId) {
     const s = await segments.get(`${id}\n${target}`, async () => {
       const r = await load();
@@ -436,6 +438,7 @@ const STALL_MIN_MS = +(process.env.HTV_STALL_SEC || 12) * 1000;
 const LIVE_SHARE_MS = +(process.env.HTV_LIVE_SHARE_MS || 1500);
 const liveShared = new Map(); // channel id -> { at (0 while resolving), p }
 const lastPoll = new Map(); // channel id -> last /live poll (only with HTV_WARM_TEAMS)
+const sharing = new Set(); // channels whose segments go through the segment cache: kept warm now, or were
 const captureLink = new Map(); // capture id -> link, to blame the right one for a failed segment
 
 // The pacer sizes each mirror's cushion from when its segments appear. Players poll only every segment or so,
@@ -709,6 +712,7 @@ function startWarmer() {
       const g = livetv.condense(state.data, {}, checker.score, { filter: false }).find(c => c.id === id) || { id };
       for (const k of demandKeys(g)) if (demand.get(k) <= (lastPoll.get(id) || 0)) demand.delete(k);
       lastPoll.delete(id);
+      sharing.delete(id);
     }, closeMs + 20000).unref(),
   });
   log(`keeping a home and an away stream running for ${WARM_TEAMS.join(", ")} games`);
