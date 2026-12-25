@@ -116,6 +116,13 @@ test("Byparr addresses: IPs, Docker names and Tailscale MagicDNS names, with or 
   assert.equal(config.normalize("HTV_TEAM", "EDM"), "EDM");
 });
 
+test("HTV_WARM_TEAMS takes a list of tricodes, tidied up", () => {
+  assert.equal(config.resolve({ HTV_DATA: tmp() }).HTV_WARM_TEAMS.value, "", "off by default");
+  assert.equal(config.normalize("HTV_WARM_TEAMS", " edm, cgy ,"), "EDM,CGY");
+  for (const ok of ["", "EDM", "EDM,CGY", "edm, cgy"]) assert.equal(config.validate("HTV_WARM_TEAMS", ok), null, ok);
+  assert.match(config.validate("HTV_WARM_TEAMS", "Oilers"), /tricodes/);
+});
+
 test("the listen address must be an IP", () => {
   assert.equal(config.validate("HTV_HOST", "0.0.0.0"), null);
   assert.equal(config.validate("HTV_HOST", "::"), null);

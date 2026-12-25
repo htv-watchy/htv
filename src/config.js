@@ -44,6 +44,7 @@ const S = [
   ["HTV_TEAM", "channels", "Team", "", { hint: "Serve only this NHL team (tricode such as EDM). Empty = every team." }],
   ["HTV_DEMAND_SCOPE", "channels", "Keep warm when tuned", "", { type: "select", options: [["", "This channel only"], ["game", "Every feed of the game"]], hint: "Every feed switches instantly but uses much more CPU." }],
   ["HTV_WARM_LINKS", "channels", "Mirrors kept checked", "3", { type: "number", hint: "Per channel while a game is near. 0 = all." }],
+  ["HTV_WARM_TEAMS", "channels", "Teams kept running", "", { hint: "Tricodes, comma-separated, such as EDM. From the warm-up before puck drop until the game leaves the list, htv keeps the best home and the best away stream of each of their games running, so they open at once. Uses about 6 Mbps per stream even when nobody watches. Needs the bundled MediaMTX. Empty = off." }],
   // Storage
   ["HTV_DATA", "storage", "Data folder", "/data", { ro: true, hint: "Set by the image; this file lives here, so it can't be changed from this page. Mount a volume on it." }],
   ["HTV_LOGOS", "storage", "Logo folder", "", { hint: "Folder of AWAY_vs_HOME.png thumbnails. Empty = <data>/logos." }],
@@ -210,7 +211,8 @@ function urlError(v) {
   if (!host.includes(":") && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i.test(host)) return "the host name has characters a DNS name can't have";
   return null;
 }
-const normalize = (key, value) => key === "HTV_BYPARR_URL" ? normalizeUrl(value) : value;
+const normalize = (key, value) => key === "HTV_BYPARR_URL" ? normalizeUrl(value)
+  : key === "HTV_WARM_TEAMS" ? String(value ?? "").toUpperCase().split(",").map(s => s.trim()).filter(Boolean).join(",") : value;
 
 const shq = v => "'" + String(v).replace(/'/g, "'\\''") + "'";
 
@@ -229,6 +231,7 @@ function validate(key, value) {
   if (key === "HTV_TOKEN" && v.length < 16) return "use at least 16 characters";
   if (key === "HTV_HOST" && v && !require("net").isIP(v)) return "must be an IP address, such as 0.0.0.0";
   if (key === "HTV_TEAM" && v && !/^[A-Z]{2,3}$/.test(v)) return "use the team's tricode, such as EDM";
+  if (key === "HTV_WARM_TEAMS" && v && !normalize(key, v).split(",").every(t => /^[A-Z]{2,3}$/.test(t))) return "use team tricodes separated by commas, such as EDM or EDM,CGY";
   if (key === "HTV_BYPARR_URL" && v) return urlError(normalizeUrl(v));
   if (key === "HTV_EDGE_PUBLIC" && v && !v.split(",").every(e => /^[^=\s]+=https?:\/\/\S+$/.test(e))) return "each entry is host=https://url";
   if (/^HTV_MTX_(SEGMENT_DURATION|READ_TIMEOUT|ON_DEMAND_START_TIMEOUT|ON_DEMAND_CLOSE_AFTER)$/.test(key) && !/^\d+(ms|s|m)$/.test(v)) return "a duration such as 2s";

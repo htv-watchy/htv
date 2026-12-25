@@ -95,6 +95,7 @@ like) are ignored; keep them where those services read them.
 | `HTV_DEMAND_MIN` | `20` | A tuned channel stays warm this long |
 | `HTV_DEMAND_SCOPE` | *(empty)* | `game`: keep every feed of a tuned game warm (instant switching, much more CPU) |
 | `HTV_WARM_LINKS` | `3` | Mirrors per channel kept checked while warm (`0` = all) |
+| `HTV_WARM_TEAMS` | *(empty: off)* | Teams whose games keep two streams running, tricodes separated by commas (`EDM`). See [Streams kept running](#streams-kept-running) |
 | `HTV_PLAYLIST_TIMEOUT_SEC` | `3` | A slower playlist fetch counts as a dead mirror |
 | `HTV_SEGMENT_TIMEOUT_SEC` | `6` | Same for a segment |
 | `HTV_STALL_SEC` | `8` | A playlist frozen this long (or 2.5 × target duration) counts as dead |
@@ -123,6 +124,25 @@ like) are ignored; keep them where those services read them.
 | `HTV_BYPARR_COOLDOWN_MIN` | `120` | A link Byparr already tried is left alone this long |
 | `HTV_SPORTSURGE_LEAD_MIN` | `60` | SportSurge pages are fetched only this long before a game |
 | `HTV_SPORTSURGE_REFRESH_MIN` | `30` | SportSurge cache refresh |
+
+### Streams kept running
+
+`HTV_WARM_LINKS` only keeps mirrors *checked*; no video is pulled until someone tunes in. With
+`HTV_WARM_TEAMS=EDM` (Settings → Channels → Teams kept running) htv also keeps two streams of every EDM game
+playing, home or away, so they open at once and switching between them doesn't wait:
+
+- **Which:** the best-rated home feed and the best-rated away feed, English first. A national feed stands in
+  for a side without its own; failing that, the next best stream of the game does, until a feed of that side works.
+- **When:** from `HTV_LEAD_MIN` before puck drop, once the links are checked (usually within a few minutes),
+  until the game's window closes (`HTV_POST_GAME_MIN` after it ends).
+- **Failures:** a dead mirror is swapped inside the channel as always. A channel with no video at all is
+  replaced by the next best one on the same side and left alone for 2, 4, … 30 minutes.
+- **Cost:** what the two mirrors send, about 6 Mbps each, for the whole window. Both MediaMTX formats
+  (MPEG-TS and fMP4) stay ready from one download: htv keeps the last minute of segments in memory (up to
+  128 MB) and serves the second request from there. Watching a kept stream downloads nothing more. The log says what each one
+  used: `warm stop … downloaded 7.10 GB (5.3 Mbps)`.
+
+It needs the bundled MediaMTX. Other games are untouched.
 
 ### Tailscale names (MagicDNS) for Byparr
 

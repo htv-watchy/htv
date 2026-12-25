@@ -344,4 +344,4 @@ function stalled(entry, text, now = Date.now(), minMs = 12000) {
   return now - entry.advancedAt > Math.max(minMs, 2.5 * target * 1000);
 }
 
-module.exports = { failoverOrder, sameSide, channelName, groupOf, startTime, games, condense, condenseByBroadcaster, roleOf, isEnglish, m3u, xmltv, hotLinks, stalled, settings, endTime, phase, listed, isFinal };
+module.exports = { failoverOrder, sameSide, sidesOf, langOf, channelName, groupOf, startTime, games, condense, condenseByBroadcaster, roleOf, isEnglish, m3u, xmltv, hotLinks, stalled, settings, endTime, phase, listed, isFinal };
