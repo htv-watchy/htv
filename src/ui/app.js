@@ -428,7 +428,7 @@ const groupSummary = g => {
     case "network": return [v("HTV_PORT"), v("HTV_MTX_HLS_PORT"), v("HTV_MTX_FMP4_PORT")].join(" · ");
     case "public": return v("HTV_EDGE_PUBLIC") ? v("HTV_EDGE_PUBLIC").split(",").map(e => e.split("=")[0]).join(", ") : "Not set";
     case "sources": return v("HTV_BYPARR_URL") ? "Byparr, SportSurge" : "No captcha solver";
-    case "channels": return (S.by.HTV_CONDENSE.options.find(o => o[0] === v("HTV_CONDENSE")) || [, ""])[1] + " · cutoff " + v("HTV_MIN_SCORE");
+    case "channels": return (S.by.HTV_CONDENSE.options.find(o => o[0] === v("HTV_CONDENSE")) || [, ""])[1] + " · cutoff " + v("HTV_MIN_SCORE") + (v("HTV_WARM_TEAMS") ? " · keeps " + v("HTV_WARM_TEAMS") + " running" : "");
     case "storage": return v("HTV_DATA");
     case "mediamtx": return v("HTV_MEDIAMTX") === "0" ? "Off" : `On · segments ${v("HTV_MTX_SEGMENT_DURATION")} × ${v("HTV_MTX_SEGMENT_COUNT")}`;
     case "webrtc": return v("HTV_MTX_WEBRTC") === "1" ? "On" : "Off";
@@ -450,7 +450,7 @@ function groupFields(g) {
         row(".r3", field("HTV_BYPARR_TIMEOUT_SEC"), field("HTV_BYPARR_CONCURRENCY"), field("HTV_BYPARR_COOLDOWN_MIN")),
         row("", field("HTV_SPORTSURGE_LEAD_MIN"), field("HTV_SPORTSURGE_REFRESH_MIN"))];
     }
-    case "channels": return [row("", field("HTV_CONDENSE"), field("HTV_TEAM", { placeholder: "All teams" })), field("HTV_MIN_SCORE"), row("", field("HTV_DEMAND_SCOPE"), field("HTV_WARM_LINKS"))];
+    case "channels": return [row("", field("HTV_CONDENSE"), field("HTV_TEAM", { placeholder: "All teams" })), field("HTV_MIN_SCORE"), row("", field("HTV_DEMAND_SCOPE"), field("HTV_WARM_LINKS")), field("HTV_WARM_TEAMS", { placeholder: "Off" })];
     case "storage": return [row("", field("HTV_DATA"), field("HTV_LOGOS", { placeholder: val("HTV_DATA") + "/logos" })), S.file && h("p.caption.faint", {}, "Settings file: " + S.file)];
     case "mediamtx": return [toggleRow("HTV_MEDIAMTX", { box: true }), row("", field("HTV_MTX_LOG_LEVEL"), field("HTV_MTX_ALLOW_ORIGIN")),
       ...pairs(["HTV_MTX_SEGMENT_DURATION", "HTV_MTX_SEGMENT_COUNT", "HTV_MTX_ON_DEMAND_START_TIMEOUT", "HTV_MTX_ON_DEMAND_CLOSE_AFTER", "HTV_MTX_READ_TIMEOUT"]),
@@ -586,7 +586,7 @@ function renderStatus(body, d) {
           h("td", {}, h("div.bar", {}, h("div.track", {}, h("div.fill", { style: `width:${t ? (100 * c.mirrors.ok) / t : 0}%;background:var(--${kind === "ok" ? "accent" : kind === "warn" ? "soon" : "error"})` })), h("span.body-s.dim", {}, t ? `${c.mirrors.ok} of ${t}` : "none"))),
           h("td", {}, c.mirrors.ok ? c.score.toFixed(2) : "·"),
           h("td.body-s.dim", {}, c.lastCheckAt ? ago(c.lastCheckAt) : c.start && Date.parse(c.start) > Date.now() ? "starts " + clock(c.start) : "not yet"),
-          h("td", {}, pill(kind, label)));
+          h("td", {}, pill(kind, label), c.warm && h("span.caption.faint", { style: "margin-left:8px" }, "kept running")));
       }))) : h("div.empty", {}, "No channels right now. Games appear here from 30 minutes before puck drop."));
   const evIcon = e => e.level === "error" || /^(fail|stall|down|backoff\b|stream \d|scrape failed)/.test(e.text) ? ["warning-circle", "color:var(--error)"] : /^(ok|live ok)/.test(e.text) ? ["check-circle", "color:var(--accent)"] : /byparr/i.test(e.text) ? ["shield-check", ""] : /^schedule/.test(e.text) ? ["list-bullets", ""] : ["info", ""];
   const events = h("div.card.events", {}, h("h2.t3", {}, "Recent events"),

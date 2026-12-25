@@ -24,6 +24,7 @@
 //   HTV_SPORTSURGE_LEAD_MIN  fetch SportSurge pages from this long before a game (default 60)
 //   HTV_SPORTSURGE_REFRESH_MIN  refetch a cached page after this long (default 15)
 //   HTV_WARM_LINKS   mirrors per channel kept checked while a game is near (default 3, 0 = all)
+//   HTV_WARM_TEAMS   teams whose games keep a home and an away stream running, e.g. EDM (default: none; src/warmer.js)
 //   HTV_FAIL_BACKOFF_AFTER    consecutive failures before a link is backed off (default 3)
 //   HTV_FAIL_BACKOFF_MAX_MIN  longest backoff in minutes; the delays grow 10, 30, 60 (default 60)
 //   HTV_FAIL_DEMAND_RETRY_SEC a backed-off link someone tuned is still tried this often (default 120)
@@ -52,6 +53,8 @@ const proxy = require("./proxy");
 const stats = require("./stats");
 const livetv = require("./livetv");
 const pacer = require("./pacer");
+const segcache = require("./segcache");
+const warming = require("./warmer");
 const { createAdmin } = require("./admin");
 
 const PORT = +(process.env.HTV_PORT || 8787);
@@ -165,6 +168,7 @@ function dropFinished(games, labels, now) {
     liveShared.delete(id);
   }
   for (const id of liveShared.keys()) if (!games.some(g => g.id === id)) liveShared.delete(id);
+  for (const id of lastPoll.keys()) if (!games.some(g => g.id === id)) lastPoll.delete(id);
   for (const [key] of demand) if (!games.some(g => demandKey(g) === key)) demand.delete(key);
 }
 
@@ -253,9 +257,24 @@ async function serveStream(req, res, url) {
   const get = async () => proxy.respond(await engine.fetcher(), id, target, req.headers.range, (u, kind) => streamUrl(id, u, kind), timeout);
   // Upstream hiccups with a lone 5xx now and then; one retry saves the player from erroring out. A request that
   // never reached the mirror (timeout, reset) already cost its full timeout, so it is not retried: the mirror is dead.
-  let r = await get();
-  if (r.status >= 500 && !r.headers.get("x-htv-fetch-error")) r = await get();
-  if (r.status >= 400 && r.status !== 416) { log(`stream ${r.status} ${target.slice(0, 90)}`); markDown(id); }
+  const load = async () => {
+    let r = await get();
+    if (r.status >= 500 && !r.headers.get("x-htv-fetch-error")) r = await get();
+    if (r.status >= 400 && r.status !== 416) { log(`stream ${r.status} ${target.slice(0, 90)}`); markDown(id); }
+    return r;
+  };
+  // A stream kept warm is pulled in two formats: download each segment once.
+  const warmId = warmer && !req.headers.range && !proxy.isPlaylist(target, "") && [...current].find(([ch, e]) => e.capture.id === id && warmer.has(ch))?.[0];
+  if (warmId) {
+    const s = await segments.get(`${id}\n${target}`, async () => {
+      const r = await load();
+      return { status: r.status, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) };
+    });
+    warmer.count(warmId, s.body.length, s.hit);
+    res.writeHead(s.status, s.headers);
+    return res.end(req.method === "HEAD" ? undefined : s.body);
+  }
+  const r = await load();
   res.writeHead(r.status, Object.fromEntries(r.headers));
   if (!r.body || req.method === "HEAD") return res.end();
   const body = Readable.fromWeb(r.body);
@@ -358,6 +377,7 @@ async function channelsJson(req) {
       status,
       playable: status !== "down",
       playing: current.has(g.id),
+      warm: !!warmer?.has(g.id), // kept running by HTV_WARM_TEAMS, watched or not
       score: Math.round(best * 100) / 100,
       mirrors: { total: g.links.length, ok, failed, unchecked: g.links.length - ok - failed },
       lastCheckAt: lastCheck ? new Date(lastCheck).toISOString() : null,
@@ -415,6 +435,7 @@ const STALL_MIN_MS = +(process.env.HTV_STALL_SEC || 12) * 1000;
 // fetch through the browser. Polls close together share one result, so each client sees the same window.
 const LIVE_SHARE_MS = +(process.env.HTV_LIVE_SHARE_MS || 1500);
 const liveShared = new Map(); // channel id -> { at (0 while resolving), p }
+const lastPoll = new Map(); // channel id -> last /live poll (only with HTV_WARM_TEAMS)
 const captureLink = new Map(); // capture id -> link, to blame the right one for a failed segment
 
 // The pacer sizes each mirror's cushion from when its segments appear. Players poll only every segment or so,
@@ -541,6 +562,7 @@ async function live(req, res, url) {
   // Someone is watching (ffmpeg polls this for the whole viewing): keep this game's mirrors warm.
   const fresh = !isDemanded(game);
   for (const k of demandKeys(game)) demand.set(k, Date.now());
+  if (warmer) lastPoll.set(id, Date.now());
   if (fresh) schedule().catch(() => {});
 
   // Poll within LIVE_SHARE_MS of a finished resolve, or during one, and share its result.
@@ -644,6 +666,57 @@ async function resolveLive(id, game, res) {
   return out;
 }
 
+/* ---------------- Streams kept running (HTV_WARM_TEAMS) ---------------- */
+
+const WARM_TEAMS = warming.parseTeams(process.env.HTV_WARM_TEAMS);
+const segments = segcache.create();
+let warmer = null;
+
+function startWarmer() {
+  if (!WARM_TEAMS.length) return;
+  if (process.env.HTV_MEDIAMTX === "0") return log("HTV_WARM_TEAMS needs the bundled MediaMTX (HTV_MEDIAMTX=1): nothing is kept running");
+  const ports = [process.env.HTV_MTX_HLS_PORT || "8888", process.env.HTV_MTX_FMP4_PORT || "0"].filter(p => p !== "0");
+  // The first request makes MediaMTX open the channel and is answered once it has video. One format is enough
+  // to call the stream alive: a source with several audio tracks may only work as fMP4.
+  const ask = async (port, id) => {
+    const r = await fetch(`http://127.0.0.1:${port}/ch_${id}/index.m3u8`, { signal: AbortSignal.timeout(45000) });
+    await r.text();
+    return r.ok;
+  };
+  const [, n, unit] = /^(\d+)(ms|s|m)$/.exec(process.env.HTV_MTX_ON_DEMAND_CLOSE_AFTER || "60s") || [, 60, "s"];
+  const closeMs = 70000 + n * { ms: 1, s: 1000, m: 60000 }[unit]; // MediaMTX drops the idle HLS session after 60 s, then waits this long
+  warmer = warming.create({
+    teams: WARM_TEAMS, log, closeMs,
+    // By the clock alone: the warmer's own pulls count as demand, which would keep a game going for ever.
+    games() {
+      const byGame = new Map(), now = Date.now();
+      for (const c of channelList(checker.statuses())) {
+        const label = lastLabels[c.name];
+        if (livetv.phase(c, label, state.data || {}, { now, cfg, ended }) !== "warm") continue;
+        if (!byGame.has(c.gameId)) byGame.set(c.gameId, { gameId: c.gameId, name: c.name, started: now >= livetv.startTime(c, label, state.data || {}), channels: [] });
+        byGame.get(c.gameId).channels.push(c);
+      }
+      return [...byGame.values()];
+    },
+    status: l => checker.statuses()[l],
+    score: checker.score,
+    playing: id => current.get(id)?.link,
+    probe: async id => (await Promise.all(ports.map(p => ask(p, id).catch(() => false)))).some(Boolean),
+    // Forget the demand its pulls left behind, or the game would stay listed for HTV_DEMAND_MIN more. Someone
+    // still watching has polled in the last seconds and keeps theirs.
+    released: id => setTimeout(() => {
+      if (warmer.has(id) || Date.now() - (lastPoll.get(id) || 0) < 20000) return;
+      const g = livetv.condense(state.data, {}, checker.score, { filter: false }).find(c => c.id === id) || { id };
+      for (const k of demandKeys(g)) if (demand.get(k) <= (lastPoll.get(id) || 0)) demand.delete(k);
+      lastPoll.delete(id);
+    }, closeMs + 20000).unref(),
+  });
+  log(`keeping a home and an away stream running for ${WARM_TEAMS.join(", ")} games`);
+  const tick = () => { try { warmer.tick(); segments.trim(); } catch (err) { log("warmer failed:", err.message || err); } };
+  tick();
+  setInterval(tick, warming.POLL_MS);
+}
+
 /* ---------------- HTTP ---------------- */
 
 // What the web UI's Status page shows besides its own MediaMTX and Byparr checks.
@@ -721,5 +794,6 @@ function startHttp() {
   await engine.start(DATA);
   startHttp();
   await refresh();
+  startWarmer();
   setInterval(() => schedule().catch(err => log("schedule failed:", err.message || err)), 60 * 1000); // hot links are due every 5 min; the scrape runs on its own timer
 })();

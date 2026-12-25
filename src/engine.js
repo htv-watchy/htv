@@ -127,7 +127,8 @@ function watchMemory() {
 // 2 x HTV_CONCURRENCY (link checks) + the pages of tunes in progress (up to 6 each, as before) + HTV_BROWSER_PAGES.
 const STUB_PATH = "/__htv_pool__";
 const pool = pagepool.create({
-  max: Math.max(1, +(process.env.HTV_BROWSER_PAGES || 3)),
+  // Streams kept warm (HTV_WARM_TEAMS, two per game) get their own pages, so they don't push out a viewer's.
+  max: Math.max(1, +(process.env.HTV_BROWSER_PAGES || 3)) + 2 * (process.env.HTV_WARM_TEAMS || "").split(",").filter(Boolean).length,
   idleMs: Math.max(1, +(process.env.HTV_BROWSER_PAGE_IDLE_SEC || 60)) * 1000,
   log: m => console.log(m),
   async openPage(origin) {
