@@ -260,7 +260,7 @@ async function serveStream(req, res, url) {
   const load = async () => {
     let r = await get();
     if (r.status >= 500 && !r.headers.get("x-htv-fetch-error")) r = await get();
-    if (r.status >= 400 && r.status !== 416) { log(`stream ${r.status} ${target.slice(0, 90)}`); markDown(id); }
+    if (r.status >= 400 && r.status !== 416) { log(`stream ${r.status} ${target.slice(0, 90)}`); markDown(id, r.headers.has("x-htv-unreadable")); }
     return r;
   };
   // A stream kept warm is pulled in two formats: download each segment once. That goes on after the warmer lets go
@@ -512,7 +512,7 @@ const REFRESH_GAP_MS = 30 * 1000;
 const canRefresh = e => engine.isBrowserOnly(e.capture.url) && Date.now() - e.refreshedAt > REFRESH_GAP_MS;
 
 // A stream that fails (playlist or segment) is dropped from its channel; the next poll picks another mirror.
-// `force` skips the refresh: the capture is already a refreshed one, or the refresh failed.
+// `force` skips the refresh: the capture is already a refreshed one, the refresh failed, or its video can't be read.
 function markDown(id, force = false) {
   const link = captureLink.get(id);
   if (!link) return;
