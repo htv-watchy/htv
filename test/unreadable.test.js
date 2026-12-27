@@ -31,8 +31,8 @@ test("a stream whose newest segment is a WebP without TS is unreadable, and is a
   assert.equal(f.calls.length, n);
 });
 
-test("TS, TS behind a fake image prefix, PNG and a failing segment are not called unreadable", async () => {
-  for (const s of [ts, wrapped, png, null]) assert.equal((await readable(s)).ok, true);
+test("TS, TS behind a fake image prefix and PNG are not called unreadable", async () => {
+  for (const s of [ts, wrapped, png]) assert.equal((await readable(s)).ok, true);
 });
 
 test("respond answers an undecodable picture with a tagged 502 and still unwraps a fake prefix", async () => {
@@ -52,4 +52,15 @@ test("encrypted segments labelled image/* pass through untouched", async () => {
   const r = await proxy.respond(fetcher(enc), proxy.addContext({}), "https://h/1.webp", null, u => u);
   assert.equal(r.status, 200);
   assert.equal((await r.arrayBuffer()).byteLength, enc.length);
+});
+
+test("a segment that never arrives fails the check, and a later check asks again", async () => {
+  const { ok, id } = await readable(null);
+  assert.equal(ok, false);
+  assert.equal(await proxy.readable(fetcher(ts), id, "https://h/master.m3u8"), true);
+});
+
+test("a playlist that doesn't load is left to the playlist check", async () => {
+  const f = { fetch: async () => { throw new Error("timeout"); } };
+  assert.equal(await proxy.readable(f, proxy.addContext({}), "https://h/master.m3u8"), true);
 });

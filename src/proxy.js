@@ -177,15 +177,17 @@ function isImage(buf) {
 }
 
 // False when the stream's newest segment is a picture htv can't get video out of (such as scrambled data in a
-// WebP's pixels), although its playlist loads fine. Only a clear no counts: a slow or failing segment is true,
-// and so is a PNG, which respond() may be able to unwrap. Asked once per capture; only the first KB is requested.
+// WebP's pixels), or doesn't arrive within the time playback allows, although its playlist loads fine. An HTTP
+// error is true (the segment may just have expired), and so is a PNG, which respond() may be able to unwrap.
+// Only the first KB is requested. An answer is kept for the capture; a timeout is not, so the next check asks again.
+const SEGMENT_TIMEOUT_MS = +(process.env.HTV_SEGMENT_TIMEOUT_SEC || 12) * 1000;
 const readableCache = new WeakMap(); // context headers -> boolean
 async function readable(fetcher, id, url) {
   const key = contexts.get(id);
   if (!key) return true;
   if (readableCache.has(key)) return readableCache.get(key);
-  const get = async (target, extra) => {
-    const res = await upstream(fetcher, id, target, extra, 8000);
+  const get = async (target, extra, timeout = 8000) => {
+    const res = await upstream(fetcher, id, target, extra, timeout);
     const body = res.ok() ? await res.body() : null;
     const base = res.url() || target;
     await release(res);
@@ -199,7 +201,10 @@ async function readable(fetcher, id, url) {
       const urls = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"));
       if (!text.trimStart().startsWith("#EXTM3U") || !urls.length) return true;
       if (text.includes("#EXT-X-STREAM-INF")) { target = new URL(urls[0], base).href; continue; }
-      const seg = (await get(new URL(urls.at(-1), base).href, { Range: "bytes=0-1023" })).body;
+      const last = new URL(urls.at(-1), base).href;
+      const got = await get(last, { Range: "bytes=0-1023" }, SEGMENT_TIMEOUT_MS).catch(() => null);
+      if (!got) return false;
+      const seg = got.body;
       if (!seg?.length) return true;
       const ok = !isImage(seg) || tsStart(seg) >= 0 || seg[0] === 0x89;
       readableCache.set(key, ok);
