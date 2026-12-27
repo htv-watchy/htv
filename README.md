@@ -83,7 +83,7 @@ like) are ignored; keep them where those services read them.
 | `HTV_TOKEN` | *(none: set in the setup wizard)* | Clients send it as `?token=` or `Authorization: Bearer`. Also signs you in to the web UI |
 | `HTV_PORT` | `8787` | Port htv listens on inside the container |
 | `HTV_HOST` | `0.0.0.0` | Address htv listens on inside the container (Settings → Advanced). Keep `0.0.0.0` in Docker; an address the container doesn't have is refused by the web UI, and htv falls back to `0.0.0.0` with a log line |
-| `HTV_DATA` | `/data` | The settings file and caches (set by the image, not editable in the web UI): schedule, ad-block filters, link scores, `browser-hosts.json`, optional `byparr.json` |
+| `HTV_DATA` | `/data` | The settings file and caches (set by the image, not editable in the web UI): schedule, ad-block filters, link scores, `browser-hosts.json`, optional `byparr.json`, optional `webp-decoder.wasm` (unscrambles some mirrors' WebP segments; not included, see `src/webpts.js`) |
 | `HTV_LOGOS` | `<data>/logos` | Folder of `AWAY_vs_HOME.png` thumbnails |
 | `HTV_TEAM` | *(empty: every team)* | Serve only this NHL team (tricode, e.g. `EDM`) |
 | `HTV_CONCURRENCY` | `2` | Links checked at once |

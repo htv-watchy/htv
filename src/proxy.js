@@ -4,6 +4,7 @@
 // Upstream requests go through the extraction browser context's request API, which shares
 // the embed's cookies, and replay the headers the embed's player sent (Referer, Origin...).
 
+const webpts = require("./webpts");
 const crypto = require("crypto");
 
 const contexts = new Map(); // contextId -> headers, least recently used first
@@ -179,7 +180,8 @@ function isImage(buf) {
 // False when the stream's newest segment is a picture htv can't get video out of (such as scrambled data in a
 // WebP's pixels), or doesn't arrive within the time playback allows, although its playlist loads fine. An HTTP
 // error is true (the segment may just have expired), and so is a PNG, which respond() may be able to unwrap.
-// Only the first KB is requested. An answer is kept for the capture; a timeout is not, so the next check asks again.
+// Only the first KB is requested, or the whole segment when webpts.js may be able to unscramble it. An answer
+// is kept for the capture; a timeout is not, so the next check asks again.
 const SEGMENT_TIMEOUT_MS = +(process.env.HTV_SEGMENT_TIMEOUT_SEC || 12) * 1000;
 const readableCache = new WeakMap(); // context headers -> boolean
 async function readable(fetcher, id, url) {
@@ -206,7 +208,12 @@ async function readable(fetcher, id, url) {
       if (!got) return false;
       const seg = got.body;
       if (!seg?.length) return true;
-      const ok = !isImage(seg) || tsStart(seg) >= 0 || seg[0] === 0x89;
+      let ok = !isImage(seg) || tsStart(seg) >= 0 || seg[0] === 0x89;
+      if (!ok && webpts.isWebp(seg) && webpts.available()) { // only the whole picture tells
+        const whole = await get(last, {}, SEGMENT_TIMEOUT_MS).catch(() => null);
+        if (!whole) return false;
+        ok = !!whole.body && !!await webpts.decode(whole.body);
+      }
       readableCache.set(key, ok);
       return ok;
     }
@@ -251,7 +258,7 @@ async function respond(fetcher, id, target, range, wrap, timeout = 15000) {
   // blockers. Browsers' players cope; ffmpeg doesn't, so cut the prefix off.
   if (res.ok() && (!range || /^bytes=0-$/.test(range)) && /^image\//i.test(contentType)) {
     const at = tsStart(body);
-    const ts = at >= 0 ? body.subarray(at) : pngPayload(body) || pngPixelPayload(body);
+    const ts = at >= 0 ? body.subarray(at) : pngPayload(body) || pngPixelPayload(body) || await webpts.decode(body);
     if (ts) {
       return new Response(ts, { status: 200, headers: { ...CORS, "Content-Type": "video/mp2t", "Content-Length": String(ts.length) } });
     }
