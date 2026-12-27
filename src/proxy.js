@@ -170,6 +170,45 @@ function pngPixelPayload(buf) {
   return tsStart(ts) === 0 ? ts : null;
 }
 
+// Is this a picture rather than video? Goes by the first bytes: mirrors label good segments image/* too.
+function isImage(buf) {
+  const head = buf.subarray(0, 12).toString("latin1");
+  return (head.startsWith("RIFF") && head.endsWith("WEBP")) || head.startsWith("\x89PNG") || head.startsWith("\xff\xd8\xff") || head.startsWith("GIF8");
+}
+
+// False when the stream's newest segment is a picture htv can't get video out of (such as scrambled data in a
+// WebP's pixels), although its playlist loads fine. Only a clear no counts: a slow or failing segment is true,
+// and so is a PNG, which respond() may be able to unwrap. Asked once per capture; only the first KB is requested.
+const readableCache = new WeakMap(); // context headers -> boolean
+async function readable(fetcher, id, url) {
+  const key = contexts.get(id);
+  if (!key) return true;
+  if (readableCache.has(key)) return readableCache.get(key);
+  const get = async (target, extra) => {
+    const res = await upstream(fetcher, id, target, extra, 8000);
+    const body = res.ok() ? await res.body() : null;
+    const base = res.url() || target;
+    await release(res);
+    return { body, base };
+  };
+  try {
+    let target = url;
+    for (let hop = 0; hop < 2; hop++) {
+      const { body, base } = await get(target);
+      const text = body?.toString("utf8") || "";
+      const urls = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#"));
+      if (!text.trimStart().startsWith("#EXTM3U") || !urls.length) return true;
+      if (text.includes("#EXT-X-STREAM-INF")) { target = new URL(urls[0], base).href; continue; }
+      const seg = (await get(new URL(urls.at(-1), base).href, { Range: "bytes=0-1023" })).body;
+      if (!seg?.length) return true;
+      const ok = !isImage(seg) || tsStart(seg) >= 0 || seg[0] === 0x89;
+      readableCache.set(key, ok);
+      return ok;
+    }
+  } catch { /* unknown: let the player find out */ }
+  return true;
+}
+
 // The response for one proxied request of stream context `id`. Playlists are rewritten
 // so that every URL in them goes through `wrap`.
 // `timeout` (ms) caps the upstream wait: a live player needs a fast "dead" answer more than a slow success.
@@ -211,6 +250,8 @@ async function respond(fetcher, id, target, range, wrap, timeout = 15000) {
     if (ts) {
       return new Response(ts, { status: 200, headers: { ...CORS, "Content-Type": "video/mp2t", "Content-Length": String(ts.length) } });
     }
+    // A picture with no video htv can read: a player would wait on it until it times out, so call it dead.
+    if (isImage(body)) return new Response("unreadable segment", { status: 502, headers: { ...CORS, "X-Htv-Fetch-Error": "1", "X-Htv-Unreadable": "1" } });
   }
 
   const outHeaders = { ...CORS, "Content-Length": String(body.length) };
@@ -222,4 +263,4 @@ async function respond(fetcher, id, target, range, wrap, timeout = 15000) {
   return new Response(empty ? null : body, { status: res.status(), headers: outHeaders });
 }
 
-module.exports = { pngPayload, pngPixelPayload, addContext, hasContext: id => contexts.has(id), respond, rewritePlaylist, probe, probeStatus, isPlaylist, useBrowser, headersOf: id => contexts.get(id) };
+module.exports = { pngPayload, pngPixelPayload, addContext, hasContext: id => contexts.has(id), respond, rewritePlaylist, probe, probeStatus, readable, isPlaylist, useBrowser, headersOf: id => contexts.get(id) };

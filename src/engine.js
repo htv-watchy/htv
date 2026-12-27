@@ -224,14 +224,20 @@ async function extractVerified(link, opts) {
 async function extractVerifiedNow(link, { prior, ...opts } = {}) {
   const { context, blocker } = await ready();
   // A browser-only host's playlist can't be probed with the request API; it is re-extracted instead.
-  if (prior && proxy.hasContext(prior.id) && !extractor.isBrowserOnly(prior.url) && await proxy.probe(context.request, prior.id, prior.url)) return prior;
+  if (prior && proxy.hasContext(prior.id) && !extractor.isBrowserOnly(prior.url) && await proxy.probe(context.request, prior.id, prior.url) && await proxy.readable(context.request, prior.id, prior.url)) return prior;
+  let unreadable = false;
   const check = async capture => {
     const id = proxy.addContext(capture.headers);
-    return (await extractor.verify(capture, url => proxy.probeStatus(context.request, id, url, { direct: true }))) ? { ...capture, id } : null;
+    if (!await extractor.verify(capture, url => proxy.probeStatus(context.request, id, url, { direct: true }))) return null;
+    if (await proxy.readable(context.request, id, capture.url)) return { ...capture, id };
+    unreadable = true;
+    console.log(`unreadable ${link} (its segments are pictures without video htv can decode)`);
+    return null;
   };
   const capture = await extractor.extract(context, blocker, link, opts);
   const ok = capture && await check(capture);
   if (ok) return ok;
+  if (unreadable) return null; // the page loaded fine, so Byparr would only find the same stream
   // Dead link or captcha: one more try through Byparr.
   const solved = await extractViaByparr(context, link, opts.signal);
   return solved ? check(solved) : null;
