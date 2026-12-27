@@ -231,7 +231,7 @@ async function extractVerifiedNow(link, { prior, ...opts } = {}) {
     if (!await extractor.verify(capture, url => proxy.probeStatus(context.request, id, url, { direct: true }))) return null;
     if (await proxy.readable(context.request, id, capture.url)) return { ...capture, id };
     unreadable = true;
-    console.log(`unreadable ${link} (its segments are pictures without video htv can decode)`);
+    console.log(`unreadable ${link} (its newest segment didn't arrive in time, or is a picture without video)`);
     return null;
   };
   const capture = await extractor.extract(context, blocker, link, opts);
